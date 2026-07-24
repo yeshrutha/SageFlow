@@ -595,38 +595,10 @@ export default function App() {
                 Read Documentation
               </button>
             </motion.div>
-
-            {/* Simple Workflow Stepper (Replaces Complex Architecture Diagram) */}
-            <div className="w-full max-w-4xl mt-24">
-              <h3 className="font-display font-bold text-lg text-foreground mb-6 uppercase tracking-wider">End-to-End Pipeline Workflow</h3>
-              <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
-                {[
-                  { name: "Ingest", desc: "Upload CSV, XLSX, or ZIP datasets to S3.", num: "01" },
-                  { name: "Validate", desc: "Validation Lambda audits schema/nulls.", num: "02" },
-                  { name: "Train", desc: "SageMaker fits parameters automatically.", num: "03" },
-                  { name: "Evaluate", desc: "Metrics calculated on test splits.", num: "04" },
-                  { name: "Deploy", desc: "Zero-downtime endpoint swapper.", num: "05" },
-                  { name: "Monitor", desc: "Track error rates and data drifts.", num: "06" }
-                ].map((step, idx) => (
-                  <div key={idx} className="glass-card p-5 rounded-2xl relative flex flex-col justify-between gap-3 text-left">
-                    <span className="font-display font-black text-2xl text-white/5 absolute top-2 right-2">{step.num}</span>
-                    <div className="text-xs font-bold text-primary tracking-wide">{step.name}</div>
-                    <div className="text-[10px] text-text-muted leading-relaxed">{step.desc}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
           </main>
 
-          {/* Footer */}
-          <footer className="w-full max-w-6xl mx-auto border-t border-border-custom pt-8 mt-24 flex flex-col md:flex-row justify-between items-center gap-4 text-xs text-text-muted z-10">
-            <div>&copy; 2026 SageFlow. Built for high-volume automated machine learning pipelines.</div>
-            <div className="flex gap-6">
-              <a href="#" className="hover:text-foreground">Documentation</a>
-              <a href="#" className="hover:text-foreground">Privacy Policy</a>
-              <a href="#" className="hover:text-foreground">Support</a>
-            </div>
-          </footer>
+          {/* Spacer to center hero vertically under flex justify-between */}
+          <div className="h-8"></div>
         </div>
       )}
 
