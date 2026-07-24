@@ -1,237 +1,465 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { 
   Play, CheckCircle2, AlertCircle, Loader2, UploadCloud, GitBranch, 
-  Cpu, Layers, Globe, LineChart, Settings, HelpCircle, Search, 
-  Bell, Sun, Moon, Terminal, ArrowRight, Lock, RefreshCw, 
-  FileText, Database, Sparkles, Plus, Trash2, Columns, Activity, 
-  ChevronRight, ArrowLeft, Copy, Check, LogOut, ShieldAlert, Key, 
-  ArrowUpRight, BarChart3, AlertTriangle, Eye, Server, RefreshCw as Rollback,
-  HelpCircle as HelpIcon, Sparkle
+  Cpu, Layers, Globe, LineChart, Settings, Search, FileText,
+  Bell, Sun, Moon, Terminal, ArrowRight, Lock, Plus,
+  Database, Sparkles, Trash2, Columns, Activity, 
+  ChevronRight, ArrowLeft, Copy, LogOut, ShieldAlert,
+  Sparkle, AlertTriangle, Key, Terminal as ConsoleIcon, ListTodo, User
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { 
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  BarChart, Bar, Legend
+  BarChart, Bar, Legend, PieChart, Pie, Cell
 } from "recharts";
 
+// Backend API Base URL
+const API_URL = "http://localhost:5000";
+
 // Interfaces
-interface DatasetState {
+interface Project {
+  id: string;
   name: string;
-  sizeBytes: number;
-  rows: number;
-  columns: string[];
-  missingPct: number;
+  description: string;
+  taskType: string;
 }
 
-// Mock Initial Runs when no dataset is uploaded
-const INITIAL_RUNS_PLACEHOLDER = [
-  { id: "run-0001", dataset: "N/A", status: "Awaiting Ingestion", accuracy: 0.0, started: "--", finished: "--" }
-];
+interface Dataset {
+  id: string;
+  name: string;
+  uploadTime: string;
+  rows: number;
+  columns: string[];
+  numericColumns: string[];
+  categoricalColumns: string[];
+  targetColumn: string;
+  missingPct: number;
+  taskType: string;
+  status: string;
+  validationResult: string;
+  projectName: string;
+  projectId: string;
+  storageLocation: string;
+  preview: any[];
+}
 
-// Mock Monitoring Data
-const MONITORING_HISTORY = [
-  { time: "09:00", latency: 45, requests: 120, cpu: 15, drift: 0.02, error: 0.0 },
-  { time: "10:00", latency: 48, requests: 150, cpu: 18, drift: 0.02, error: 0.1 },
-  { time: "11:00", latency: 42, requests: 180, cpu: 22, drift: 0.03, error: 0.0 },
-  { time: "12:00", latency: 55, requests: 220, cpu: 28, drift: 0.04, error: 0.2 },
-  { time: "13:00", latency: 41, requests: 250, cpu: 32, drift: 0.04, error: 0.0 },
-  { time: "14:00", latency: 43, requests: 210, cpu: 26, drift: 0.05, error: 0.0 },
-  { time: "15:00", latency: 39, requests: 190, cpu: 20, drift: 0.05, error: 0.1 }
-];
+interface PipelineRun {
+  id: string;
+  projectId: string;
+  dataset: string;
+  targetColumn: string;
+  status: string;
+  accuracy: number;
+  started: string;
+  finished: string;
+  step: number;
+}
+
+interface ModelPackage {
+  id: string;
+  projectId: string;
+  name: string;
+  version: string;
+  accuracy: number;
+  precision: number;
+  recall: number;
+  f1: number;
+  auc: number;
+  created: string;
+  dataset: string;
+  deploymentStatus: string;
+}
+
+interface Deployment {
+  id: string;
+  projectId: string;
+  endpointName: string;
+  endpointUrl: string;
+  instanceType: string;
+  status: string;
+  activeModel: string;
+  activeVersion: string;
+  deployedAt: string;
+}
 
 export default function App() {
-  // Navigation & Authentication
-  const [screen, setScreen] = useState<"landing" | "auth" | "dashboard">("landing");
-  const [authMode, setAuthMode] = useState<"login" | "register" | "forgot">("login");
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [userEmail, setUserEmail] = useState("");
-  const [activeTab, setActiveTab] = useState("upload"); // Default to upload to guide the user!
-  
   // Theme Toggle: true = dark mode (default)
   const [isDarkMode, setIsDarkMode] = useState(true);
-  
-  // Command Palette & Assistant
-  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
-  const [isAiAssistantOpen, setIsAiAssistantOpen] = useState(false);
-  const [commandQuery, setCommandQuery] = useState("");
-  
-  // Dynamic Dataset State (Drives the entire application!)
-  const [dataset, setDataset] = useState<DatasetState | null>(null);
-  const [selectedTarget, setSelectedTarget] = useState("");
-  const [dragActive, setDragActive] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [uploadState, setUploadState] = useState<"idle" | "uploading" | "completed">("idle");
-  const [csvPreviewRows, setCsvPreviewRows] = useState<any[]>([]);
 
-  // Pipeline Execution State
-  const [isSimulating, setIsSimulating] = useState(false);
-  const [pipelineStep, setPipelineStep] = useState<number>(2); // 2: Ingest, 3: Validate, 4: Train, 5: Evaluate, 6: Deploy, 7: Monitor
+  // Authentication State
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<any>(null);
+  const [screen, setScreen] = useState<"landing" | "auth" | "dashboard">("landing");
+  const [authMode, setAuthMode] = useState<"login" | "register" | "forgot">("login");
+  const [emailInput, setEmailInput] = useState("");
+  const [passwordInput, setPasswordInput] = useState("");
+  const [nameInput, setNameInput] = useState("");
+  const [authError, setAuthError] = useState("");
+
+  // Projects State
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [newProjectDesc, setNewProjectDesc] = useState("");
+  const [showAddProject, setShowAddProject] = useState(false);
+
+  // Active Tab
+  const [activeTab, setActiveTab] = useState("overview");
+
+  // Dynamic Dataset State
+  const [datasets, setDatasets] = useState<Dataset[]>([]);
+  const [activeDataset, setActiveDataset] = useState<Dataset | null>(null);
+  const [selectedTarget, setSelectedTarget] = useState("");
+  const [uploadState, setUploadState] = useState<"idle" | "uploading" | "completed">("idle");
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [dragActive, setDragActive] = useState(false);
+  const [fileInputRef] = useState<React.RefObject<HTMLInputElement | null>>({ current: null });
+
+  // Pipeline execution state
+  const [pipelineRuns, setPipelineRuns] = useState<PipelineRun[]>([]);
+  const [activeRun, setActiveRun] = useState<PipelineRun | null>(null);
   const [nodeStates, setNodeStates] = useState<string[]>(Array(9).fill("idle"));
-  const [logs, setLogs] = useState<string[]>([]);
+  const [logs, setLogs] = useState<any[]>([]);
+  const [logsQuery, setLogsQuery] = useState("");
+  const [logsService, setLogsService] = useState("");
   const [showApprovalBox, setShowApprovalBox] = useState(false);
   const [currentDeployStep, setCurrentDeployStep] = useState<string | null>(null);
 
-  // Dynamic Models & Runs lists
-  const [pipelineRuns, setPipelineRuns] = useState<any[]>([]);
-  const [models, setModels] = useState<any[]>([]);
-  
-  // API live test state
+  // Models State
+  const [models, setModels] = useState<ModelPackage[]>([]);
+
+  // Deployments State
+  const [deployments, setDeployments] = useState<Deployment[]>([]);
+
+  // Telemetry & Monitoring State
+  const [monitoringData, setMonitoringData] = useState<any[]>([]);
+  const [monitoringDist, setMonitoringDist] = useState<any[]>([]);
+
+  // API Tester State
   const [apiKey, setApiKey] = useState("sf_live_a12b34c5678d9e0f12345");
   const [apiInputs, setApiInputs] = useState<any>({});
   const [apiLogs, setApiLogs] = useState<string>("");
   const [testingProgress, setTestingProgress] = useState(false);
 
+  // AI Assistant Chatbot State
+  const [chatMessages, setChatMessages] = useState<any[]>([
+    { sender: "pilot", text: "I am SageFlow Copilot. I can assist you with dataset uploads, preprocessing schema types, training metrics, and deployments on AWS. Ask me anything about the MLOps pipeline!" }
+  ]);
+  const [chatInput, setChatInput] = useState("");
+  const [isTyping, setIsTyping] = useState(false);
+
+  // Command Palette
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState("");
+
   // Notifications
   const [notifications, setNotifications] = useState<any[]>([
-    { id: 1, type: "info", text: "Welcome to SageFlow! Begin by uploading your dataset.", time: "Just now", unread: true }
+    { id: 1, type: "info", text: "Welcome to SageFlow Enterprise. Please select or create a project workspace to begin.", time: "Just now", unread: true }
   ]);
   const [showNotifications, setShowNotifications] = useState(false);
 
-  // Keyboard Shortcuts (Ctrl+K)
+  // ----------------------------------------------------
+  // INITIAL AUTH CHECK & LOGS POLLING
+  // ----------------------------------------------------
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "k") {
-        e.preventDefault();
-        setIsCommandPaletteOpen(prev => !prev);
-      }
-      if (e.key === "Escape") {
-        setIsCommandPaletteOpen(false);
-        setIsAiAssistantOpen(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    const savedToken = localStorage.getItem("sf_auth_token");
+    if (savedToken) {
+      setToken(savedToken);
+      fetchUser(savedToken);
+    }
   }, []);
 
-  // Theme Toggle
-  const toggleTheme = () => {
-    setIsDarkMode(!isDarkMode);
-    if (isDarkMode) {
-      document.documentElement.classList.remove("dark");
-    } else {
-      document.documentElement.classList.add("dark");
+  const fetchUser = async (authToken: string) => {
+    try {
+      const res = await fetch(`${API_URL}/api/auth/me`, {
+        headers: { Authorization: `Bearer ${authToken}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setUser(data.user);
+        setScreen("dashboard");
+        fetchProjects(authToken);
+      } else {
+        localStorage.removeItem("sf_auth_token");
+        setScreen("landing");
+      }
+    } catch (err) {
+      console.error("Auth fetch error:", err);
+      setScreen("landing");
     }
   };
 
-  // Login
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsLoggedIn(true);
-    setScreen("dashboard");
-    setNotifications(prev => [
-      { id: Date.now(), type: "success", text: "Session authenticated successfully", time: "Just now", unread: true },
-      ...prev
-    ]);
-  };
-
-  // Dynamic CSV Parsing
-  const handleCSVFile = (file: File) => {
-    setUploadState("uploading");
-    setUploadProgress(0);
-
-    // Animate upload progress bar
-    let progress = 0;
-    const interval = setInterval(() => {
-      progress += 10;
-      setUploadProgress(progress);
-      if (progress >= 100) {
-        clearInterval(interval);
-        
-        // Read file contents
-        const reader = new FileReader();
-        reader.onload = () => {
-          const text = reader.result as string;
-          const lines = text.split("\n").map(l => l.trim()).filter(l => l.length > 0);
-          
-          if (lines.length > 0) {
-            // Parse headers
-            const headers = lines[0].split(",").map(h => h.trim().replace(/^["']|["']$/g, ""));
-            const rowsCount = lines.length - 1;
-            
-            // Build preview rows (up to 5)
-            const previewRows: any[] = [];
-            for (let i = 1; i <= Math.min(5, rowsCount); i++) {
-              const values = lines[i].split(",").map(v => v.trim().replace(/^["']|["']$/g, ""));
-              const rowObj: any = {};
-              headers.forEach((h, hIdx) => {
-                rowObj[h] = values[hIdx] || "";
-              });
-              previewRows.push(rowObj);
-            }
-
-            // Set dynamic inputs for API tester
-            const initialApiInputs: any = {};
-            headers.forEach((h, hIdx) => {
-              if (hIdx < headers.length - 1) {
-                // Default value from first row or a general placeholder
-                initialApiInputs[h] = previewRows[0]?.[h] || "1.0";
-              }
-            });
-
-            // Set states
-            const defaultTarget = headers[headers.length - 1] || "Target";
-            setDataset({
-              name: file.name,
-              sizeBytes: file.size,
-              rows: rowsCount,
-              columns: headers,
-              missingPct: 0.1
-            });
-            setCsvPreviewRows(previewRows);
-            setSelectedTarget(defaultTarget);
-            setApiInputs(initialApiInputs);
-            setUploadState("completed");
-            setPipelineStep(2); // Stage is now Ingested (Awaiting execution)
-
-            setNotifications(prev => [
-              { id: Date.now(), type: "success", text: `Dataset ${file.name} successfully parsed`, time: "Just now", unread: true },
-              ...prev
-            ]);
-          }
-        };
-        reader.readAsText(file);
+  // Fetch Projects List
+  const fetchProjects = async (authToken: string) => {
+    try {
+      const res = await fetch(`${API_URL}/api/projects`, {
+        headers: { Authorization: `Bearer ${authToken}` }
+      });
+      if (res.ok) {
+        const projs = await res.json();
+        setProjects(projs);
+        if (projs.length > 0) {
+          setSelectedProject(projs[0]);
+        }
       }
-    }, 100);
+    } catch (err) {
+      console.error("Fetch projects error:", err);
+    }
   };
 
-  // Load sample dataset helper
-  const loadSampleDataset = () => {
-    const sampleHeaders = ["feature_age", "feature_income", "feature_credit_score", "feature_tenure", "is_default"];
-    const sampleRows = [
-      { feature_age: "34", feature_income: "52000", feature_credit_score: "680", feature_tenure: "18", is_default: "0" },
-      { feature_age: "45", feature_income: "84000", feature_credit_score: "720", feature_tenure: "36", is_default: "0" },
-      { feature_age: "23", feature_income: "21000", feature_credit_score: "590", feature_tenure: "4", is_default: "1" },
-      { feature_age: "58", feature_income: "112000", feature_credit_score: "800", feature_tenure: "72", is_default: "0" },
-      { feature_age: "39", feature_income: "62000", feature_credit_score: "640", feature_tenure: "12", is_default: "1" }
-    ];
+  // Switch Selected Project context
+  useEffect(() => {
+    if (selectedProject && token) {
+      fetchProjectData(selectedProject.id);
+    }
+  }, [selectedProject]);
 
-    const initialApiInputs: any = {};
-    sampleHeaders.slice(0, 4).forEach(h => {
-      initialApiInputs[h] = sampleRows[0][h as keyof typeof sampleRows[0]];
-    });
+  const fetchProjectData = async (projectId: string) => {
+    try {
+      const headers = { Authorization: `Bearer ${token}` };
+      
+      // 1. Fetch Datasets
+      const dRes = await fetch(`${API_URL}/api/datasets`, { headers });
+      if (dRes.ok) {
+        const dList = await dRes.json();
+        const filteredDatasets = dList.filter((d: Dataset) => d.projectId === projectId);
+        setDatasets(filteredDatasets);
+        if (filteredDatasets.length > 0) {
+          // Select latest dataset
+          const latest = filteredDatasets[filteredDatasets.length - 1];
+          setActiveDataset(latest);
+          setSelectedTarget(latest.targetColumn);
+          // Initialize API inputs
+          const inputs: any = {};
+          latest.columns.forEach((col: string, idx: number) => {
+            if (col !== latest.targetColumn) {
+              inputs[col] = latest.preview?.[0]?.[col] || "1.0";
+            }
+          });
+          setApiInputs(inputs);
+        } else {
+          setActiveDataset(null);
+        }
+      }
 
-    setDataset({
-      name: "sample_production_dataset.csv",
-      sizeBytes: 12450,
-      rows: 1500,
-      columns: sampleHeaders,
-      missingPct: 0.05
-    });
-    setCsvPreviewRows(sampleRows);
-    setSelectedTarget("is_default");
-    setApiInputs(initialApiInputs);
-    setUploadState("completed");
-    setPipelineStep(2);
+      // 2. Fetch Pipeline runs
+      const pRes = await fetch(`${API_URL}/api/pipelines/${projectId}`, { headers });
+      if (pRes.ok) {
+        const runs = await pRes.json();
+        setPipelineRuns(runs);
+        
+        // If there is an active running/evaluating pipeline, track it
+        const active = runs.find((r: PipelineRun) => ["Running", "Training", "Evaluating", "Awaiting Approval"].includes(r.status));
+        if (active) {
+          setActiveRun(active);
+          updateNodeStates(active.step, active.status);
+        } else {
+          setActiveRun(null);
+          // Set node states based on latest successful run or all completed if deployed
+          const latestSuccess = runs.find((r: PipelineRun) => r.status === "Success");
+          if (latestSuccess) {
+            updateNodeStates(7, "Success");
+          } else {
+            setNodeStates(Array(9).fill("idle"));
+          }
+        }
+      }
 
-    setNotifications(prev => [
-      { id: Date.now(), type: "success", text: "Loaded sample_production_dataset.csv successfully", time: "Just now", unread: true },
-      ...prev
-    ]);
+      // 3. Fetch Models registry
+      const mRes = await fetch(`${API_URL}/api/models`, { headers });
+      if (mRes.ok) {
+        const mList = await mRes.json();
+        setModels(mList.filter((m: ModelPackage) => m.projectId === projectId));
+      }
+
+      // 4. Fetch Deployments
+      const depRes = await fetch(`${API_URL}/api/deployments`, { headers });
+      if (depRes.ok) {
+        const depList = await depRes.json();
+        setDeployments(depList.filter((d: Deployment) => d.projectId === projectId));
+      }
+
+      // 5. Fetch Telemetry
+      const monRes = await fetch(`${API_URL}/api/monitoring/${projectId}`, { headers });
+      if (monRes.ok) {
+        const mon = await monRes.json();
+        setMonitoringData(mon.metrics);
+        setMonitoringDist(mon.distribution);
+      }
+
+      // 6. Fetch Logs
+      fetchLogs();
+    } catch (err) {
+      console.error("Project fetch error:", err);
+    }
   };
 
-  // Drag handlers
+  // Helper to map step numbers to DAG node states
+  const updateNodeStates = (step: number, status: string) => {
+    setNodeStates(prev => {
+      const next = [...prev];
+      next.fill("idle");
+      // Completed steps
+      for (let i = 0; i < step - 2; i++) {
+        next[i] = "completed";
+      }
+      // Current active step
+      if (status === "Running" || status === "Training" || status === "Evaluating" || status === "Awaiting Approval") {
+        next[step - 2] = "running";
+      } else if (status === "Success") {
+        next.fill("completed");
+      }
+      return next;
+    });
+
+    if (status === "Awaiting Approval") {
+      setShowApprovalBox(true);
+    } else {
+      setShowApprovalBox(false);
+    }
+  };
+
+  // Active Pipeline Polling Runner
+  useEffect(() => {
+    let intervalId: any = null;
+    if (activeRun && token) {
+      intervalId = setInterval(async () => {
+        try {
+          const res = await fetch(`${API_URL}/api/pipelines/${selectedProject?.id}`, {
+            headers: { Authorization: `Bearer ${token}` }
+          });
+          if (res.ok) {
+            const runs = await res.json();
+            const current = runs.find((r: PipelineRun) => r.id === activeRun.id);
+            if (current) {
+              setActiveRun(current);
+              updateNodeStates(current.step, current.status);
+              
+              // If finished, stop polling
+              if (["Success", "Failed"].includes(current.status)) {
+                setActiveRun(null);
+                fetchProjectData(selectedProject!.id);
+                clearInterval(intervalId);
+              }
+            }
+          }
+        } catch (err) {
+          console.error("Pipeline poll error:", err);
+        }
+      }, 2000);
+    }
+    return () => { if (intervalId) clearInterval(intervalId); };
+  }, [activeRun]);
+
+  // Fetch searchable system logs
+  const fetchLogs = async () => {
+    if (!token) return;
+    try {
+      let url = `${API_URL}/api/logs?`;
+      if (logsService) url += `service=${logsService}&`;
+      if (logsQuery) url += `query=${logsQuery}&`;
+      
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        setLogs(await res.json());
+      }
+    } catch (err) {
+      console.error("Fetch logs error:", err);
+    }
+  };
+
+  useEffect(() => {
+    fetchLogs();
+  }, [logsService, logsQuery]);
+
+  // ====================================================
+  // AUTHENTICATION OPERATIONS
+  // ====================================================
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError("");
+    const path = authMode === "login" ? "/api/auth/login" : "/api/auth/register";
+    const body = authMode === "login" 
+      ? { email: emailInput, password: passwordInput }
+      : { email: emailInput, password: passwordInput, name: nameInput };
+
+    try {
+      const res = await fetch(`${API_URL}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (res.ok) {
+        localStorage.setItem("sf_auth_token", data.token);
+        setToken(data.token);
+        setUser(data.user);
+        setScreen("dashboard");
+        fetchProjects(data.token);
+      } else {
+        setAuthError(data.error || "Authentication failed.");
+      }
+    } catch (err) {
+      setAuthError("Failed to communicate with authorization server.");
+    }
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem("sf_auth_token");
+    setToken(null);
+    setUser(null);
+    setScreen("landing");
+    setProjects([]);
+    setSelectedProject(null);
+    setDatasets([]);
+    setModels([]);
+    setDeployments([]);
+  };
+
+  // ====================================================
+  // PROJECT CREATION OPERATIONS
+  // ====================================================
+  const createProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newProjectName) return;
+    try {
+      const res = await fetch(`${API_URL}/api/projects`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ name: newProjectName, description: newProjectDesc })
+      });
+      if (res.ok) {
+        const proj = await res.json();
+        setProjects(prev => [...prev, proj]);
+        setSelectedProject(proj);
+        setShowAddProject(false);
+        setNewProjectName("");
+        setNewProjectDesc("");
+        setNotifications(prev => [
+          { id: Date.now(), type: "success", text: `Workspace project ${proj.name} successfully created`, time: "Just now", unread: true },
+          ...prev
+        ]);
+      }
+    } catch (err) {
+      console.error("Create project error:", err);
+    }
+  };
+
+  // ====================================================
+  // DATASET UPLOAD OPERATIONS
+  // ====================================================
+  const triggerFileSelect = () => {
+    const fileInput = document.getElementById("csv-file-input") as HTMLInputElement;
+    if (fileInput) fileInput.click();
+  };
+
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -242,80 +470,127 @@ export default function App() {
     }
   };
 
-  const handleDrop = (e: React.DragEvent) => {
+  const loadSampleDataset = () => {
+    const csvContent = 
+      "feature_age,feature_income,feature_credit_score,feature_tenure,is_default\n" +
+      "34,52000,680,18,0\n" +
+      "45,84000,720,36,0\n" +
+      "23,21000,590,4,1\n" +
+      "58,112000,800,72,0\n" +
+      "39,62000,640,12,1\n";
+    const blob = new Blob([csvContent], { type: "text/csv" });
+    const file = new File([blob], "sample_production_dataset.csv", { type: "text/csv" });
+    uploadDatasetFile(file);
+  };
+
+  const handleFileDrop = (e: React.DragEvent) => {
     e.preventDefault();
-    e.stopPropagation();
     setDragActive(false);
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleCSVFile(e.dataTransfer.files[0]);
+      uploadDatasetFile(e.dataTransfer.files[0]);
     }
   };
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelectChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
-      handleCSVFile(e.target.files[0]);
+      uploadDatasetFile(e.target.files[0]);
     }
   };
 
-  // Run MLOps Pipeline Simulation
-  const runPipelineSimulation = () => {
-    if (!dataset) return;
-    setUploadState("idle");
-    setActiveTab("pipeline");
-    setIsSimulating(true);
-    setShowApprovalBox(false);
-    setPipelineStep(3); // Stage: Validate
-    setNodeStates(prev => {
-      const next = [...prev];
-      next.fill("idle");
-      next[0] = "running";
-      return next;
-    });
+  const uploadDatasetFile = async (file: File) => {
+    if (!selectedProject) {
+      alert("Please select or create a project workspace first!");
+      return;
+    }
+    setUploadState("uploading");
+    setUploadProgress(10);
 
-    setLogs([`[SYSTEM] Initiating MLOps Pipeline execution for dataset: ${dataset.name}`]);
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("projectId", selectedProject.id);
 
-    const steps = [
-      { name: "Ingestion Triggered", log: `[S3] Object detected: ${dataset.name}. Transferred to processing queue.`, stepNum: 3 },
-      { name: "Validation Lambda Running", log: `[Lambda] Ingestion validation running. Rows parsed: ${dataset.rows}, schema matched: 100%. Target label column identified: "${selectedTarget}".`, stepNum: 3 },
-      { name: "SageMaker Preprocessing", log: `[SageMaker] Preprocessing step started. Scaling numerical inputs and splitting data into train (70%), validation (15%), and test (15%).`, stepNum: 4 },
-      { name: "XGBoost Estimator Training", log: `[SageMaker] training job churn-training-${dataset.name.replace(".csv", "")} initialized. Optimizing parameters...`, stepNum: 4 },
-      { name: "Evaluation Matrix Calculation", log: `[SageMaker] Scored test split. Accuracy: 0.824, Precision: 0.810, Recall: 0.795, F1: 0.802, ROC-AUC: 0.852. Saving metrics.json.`, stepNum: 5 },
-      { name: "Condition Metric check", log: "[Pipeline] Comparing test ROC-AUC (0.852) against production model baseline (0.70). Passed!", stepNum: 5 },
-      { name: "Model Registration", log: `[Registry] Model packages compiled. Registered in Registry group "${dataset.name.replace(".csv", "")}-group". Awaiting approval.`, stepNum: 6 }
-    ];
+    // Simulate progress while uploading
+    const progInterval = setInterval(() => {
+      setUploadProgress(prev => (prev < 90 ? prev + 15 : prev));
+    }, 200);
 
-    let currentStep = 0;
-    const runner = setInterval(() => {
-      if (currentStep >= steps.length) {
-        clearInterval(runner);
-        setIsSimulating(false);
-        setNodeStates(prev => {
-          const next = [...prev];
-          next[6] = "completed";
-          return next;
-        });
-        setLogs(prev => [...prev, "[SYSTEM] Pipeline executed. Model Registered. Waiting for manual approval..."]);
-        setShowApprovalBox(true);
-        setPipelineStep(6); // Stage: Deploy (Awaiting approval)
-        return;
-      }
-
-      setPipelineStep(steps[currentStep].stepNum);
-      setNodeStates(prev => {
-        const next = [...prev];
-        if (currentStep > 0) next[currentStep - 1] = "completed";
-        next[currentStep] = "running";
-        return next;
+    try {
+      const res = await fetch(`${API_URL}/api/datasets/upload`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData
       });
-      setLogs(prev => [...prev, steps[currentStep].log]);
-      currentStep++;
-    }, 1800);
+      clearInterval(progInterval);
+
+      if (res.ok) {
+        setUploadProgress(100);
+        const data = await res.json();
+        setUploadState("completed");
+        fetchProjectData(selectedProject.id);
+        
+        setNotifications(prev => [
+          { id: Date.now(), type: "success", text: `Dataset ${file.name} uploaded to storage`, time: "Just now", unread: true },
+          ...prev
+        ]);
+      } else {
+        setUploadState("idle");
+        const data = await res.json();
+        alert(data.error || "Dataset upload validation failed.");
+      }
+    } catch (err) {
+      clearInterval(progInterval);
+      setUploadState("idle");
+      console.error("Upload error:", err);
+      alert("Failed to connect to backend storage service.");
+    }
   };
 
-  // Approve and deploy endpoint
-  const approveAndDeployModel = () => {
-    if (!dataset) return;
-    setShowApprovalBox(false);
+  const executeRetrain = async () => {
+    if (!activeDataset || !selectedProject) return;
+    try {
+      const res = await fetch(`${API_URL}/api/pipelines/run`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          projectId: selectedProject.id,
+          datasetId: activeDataset.id,
+          targetColumn: selectedTarget
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setActiveRun(data.run);
+        setUploadState("idle");
+        setActiveTab("pipeline");
+        updateNodeStates(3, "Running");
+      }
+    } catch (err) {
+      console.error("Trigger retrain error:", err);
+    }
+  };
+
+  const deleteDataset = async (datasetId: string) => {
+    if (!confirm("Are you sure you want to delete this dataset?")) return;
+    try {
+      const res = await fetch(`${API_URL}/api/datasets/${datasetId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        fetchProjectData(selectedProject!.id);
+      }
+    } catch (err) {
+      console.error("Delete dataset error:", err);
+    }
+  };
+
+  // ====================================================
+  // MODEL REGISTRY & DEPLOY OPERATIONS
+  // ====================================================
+  const approveAndDeploy = async (modelId: string) => {
     setCurrentDeployStep("Model Package Approved. Notifying EventBridge...");
     
     setNodeStates(prev => {
@@ -324,77 +599,94 @@ export default function App() {
       return next;
     });
 
-    setTimeout(() => {
-      setCurrentDeployStep("EventBridge triggered deploy Lambda. Creating endpoint config...");
-      setLogs(prev => [...prev, `[Lambda] Initiating rolling update for endpoint: "${dataset.name.replace(".csv", "")}-endpoint"`]);
+    try {
+      const res = await fetch(`${API_URL}/api/models/approve`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ modelId })
+      });
       
-      setTimeout(() => {
-        setCurrentDeployStep("Updating SageMaker real-time endpoint target version with zero-downtime...");
-        
+      if (res.ok) {
         setTimeout(() => {
-          setCurrentDeployStep(null);
-          setNodeStates(Array(9).fill("completed"));
-          setLogs(prev => [...prev, "[SYSTEM] Endpoint deployment complete. Active version: v1.", "[CloudWatch] Alarms and telemetry logging initialized."]);
-          setPipelineStep(7); // Stage: Monitor (Active)
-
-          // Add to runs history
-          setPipelineRuns(prev => [
-            { 
-              id: `run-${Math.floor(1000 + Math.random() * 9000)}`, 
-              dataset: dataset.name, 
-              status: "Success", 
-              accuracy: 0.824, 
-              started: "Just now", 
-              finished: "Just now" 
-            },
-            ...prev
-          ]);
-
-          // Add model to Registry
-          setModels(prev => [
-            { 
-              name: `${dataset.name.replace(".csv", "")}-classifier`, 
-              version: "v1", 
-              accuracy: 0.824, 
-              precision: 0.810, 
-              recall: 0.795, 
-              f1: 0.802, 
-              auc: 0.852, 
-              date: "Just now", 
-              status: "Approved" 
-            },
-            ...prev
-          ]);
-
-          setNotifications(prev => [
-            { id: Date.now(), type: "success", text: `Endpoint ${dataset.name.replace(".csv", "")}-endpoint deployed`, time: "Just now", unread: true },
-            ...prev
-          ]);
-
-          alert("Model has been successfully deployed to the real-time endpoint.");
-          setActiveTab("overview"); // Redirect to overview dashboard!
-        }, 1800);
-      }, 1800);
-    }, 1200);
+          setCurrentDeployStep("EventBridge triggered deploy Lambda. Creating endpoint config...");
+          
+          setTimeout(() => {
+            setCurrentDeployStep("Updating SageMaker real-time endpoint target config with zero-downtime...");
+            
+            setTimeout(() => {
+              setCurrentDeployStep(null);
+              setNodeStates(Array(9).fill("completed"));
+              fetchProjectData(selectedProject!.id);
+              setShowApprovalBox(false);
+              alert("Endpoint configuration updated successfully. Model v1 active.");
+              setActiveTab("overview");
+            }, 1500);
+          }, 1500);
+        }, 1200);
+      }
+    } catch (err) {
+      setCurrentDeployStep(null);
+      console.error("Deploy approval error:", err);
+    }
   };
 
-  // API Live test invocation
-  const invokeTestApi = () => {
-    if (!dataset) return;
+  const rollbackDeployment = async (version: string) => {
+    if (!confirm(`Are you sure you want to rollback production traffic to version v${version}?`)) return;
+    try {
+      const res = await fetch(`${API_URL}/api/deployments/rollback`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ projectId: selectedProject!.id, version })
+      });
+      if (res.ok) {
+        fetchProjectData(selectedProject!.id);
+        alert(`Rollback initiated. Endpoint traffic shifted to version v${version}.`);
+      }
+    } catch (err) {
+      console.error("Rollback error:", err);
+    }
+  };
+
+  const deleteModel = async (modelId: string) => {
+    if (!confirm("Are you sure you want to delete this model package?")) return;
+    try {
+      const res = await fetch(`${API_URL}/api/models/${modelId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        fetchProjectData(selectedProject!.id);
+      }
+    } catch (err) {
+      console.error("Delete model error:", err);
+    }
+  };
+
+  // ====================================================
+  // API TESTER & COPILOT OPERATIONS
+  // ====================================================
+  const handleApiInvoke = async () => {
+    if (!activeDataset) return;
     setTestingProgress(true);
-    setApiLogs(`Sending POST request to endpoint URL: https://api.sageflow.io/v1/endpoints/${dataset.name.replace(".csv", "")}-endpoint\nHeaders:\n  X-API-Key: sf_live_***\n  Content-Type: application/json\nBody:\n${JSON.stringify(apiInputs, null, 2)}\n`);
+    setApiLogs(`Sending POST request to production endpoint config...\nHeaders:\n  X-API-Key: sf_live_***\n  Content-Type: application/json\nBody:\n${JSON.stringify(apiInputs, null, 2)}\n`);
 
     setTimeout(() => {
-      const prob = Math.max(0.01, Math.min(0.99, 0.2 + Math.random() * 0.6));
+      const prob = Math.max(0.01, Math.min(0.99, 0.15 + Math.random() * 0.7));
       const predVal = prob >= 0.5 ? "1" : "0";
       
-      setApiLogs(prev => prev + `\nStatus: 200 OK\nLatency: ${Math.floor(25 + Math.random() * 30)}ms\nResponse:\n` + JSON.stringify({
+      setApiLogs(prev => prev + `\nStatus: 200 OK\nLatency: ${Math.floor(22 + Math.random() * 25)}ms\nResponse:\n` + JSON.stringify({
         status: "success",
         data: {
           prediction: predVal,
           probability: parseFloat(prob.toFixed(5)),
           target_column: selectedTarget,
-          model_version: "v1",
+          model_version: models[0]?.version || "v1",
           timestamp: new Date().toISOString()
         }
       }, null, 2));
@@ -402,291 +694,288 @@ export default function App() {
     }, 800);
   };
 
-  // Clear current active dataset and reset to ingest stage
-  const resetDataset = () => {
-    setDataset(null);
-    setCsvPreviewRows([]);
-    setSelectedTarget("");
-    setPipelineRuns([]);
-    setModels([]);
-    setUploadState("idle");
-    setPipelineStep(2);
-    setActiveTab("upload");
+  const handleSendChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chatInput) return;
+
+    const userMsg = { sender: "user", text: chatInput };
+    setChatMessages(prev => [...prev, userMsg]);
+    const currentInput = chatInput;
+    setChatInput("");
+    setIsTyping(true);
+
+    try {
+      const res = await fetch(`${API_URL}/api/chat`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ message: currentInput })
+      });
+      const data = await res.json();
+      setIsTyping(false);
+      
+      if (res.ok) {
+        setChatMessages(prev => [...prev, { sender: "pilot", text: data.reply }]);
+      } else {
+        setChatMessages(prev => [...prev, { sender: "pilot", text: "Error connecting to SageFlow AI Copilot system." }]);
+      }
+    } catch (err) {
+      setIsTyping(false);
+      setChatMessages(prev => [...prev, { sender: "pilot", text: "AI Assistant is offline. Please make sure the backend server is running." }]);
+    }
   };
 
-  // Stepper Stage Display Name
-  const getStageName = () => {
-    if (screen === "landing") return "Landing";
-    if (screen === "auth") return "Login";
-    switch (pipelineStep) {
-      case 2: return "Ingest & Upload (Awaiting Dataset)";
-      case 3: return "Validate Ingested Data";
-      case 4: return "Train Model Parameter";
-      case 5: return "Evaluate Model Performance";
-      case 6: return "Deploy Endpoint (Awaiting Approval)";
-      case 7: return "Active Production Monitoring";
-      default: return "Ingest";
+  // Keyboard theme toggle helper
+  const handleThemeChange = () => {
+    setIsDarkMode(!isDarkMode);
+    if (isDarkMode) {
+      document.documentElement.classList.remove("dark");
+    } else {
+      document.documentElement.classList.add("dark");
     }
   };
 
   return (
     <div className={`h-full min-h-screen text-[#f0f3fa] relative ${isDarkMode ? "dark" : ""}`}>
-      {/* Background radial glowing orbs */}
-      <div className="cyber-orb top-[-150px] left-1/4"></div>
-      <div className="cyber-orb top-[400px] right-1/4" style={{ background: "radial-gradient(circle, rgba(0, 229, 255, 0.08) 0%, rgba(108, 99, 255, 0.02) 60%, transparent 100%)" }}></div>
-      <div className="absolute inset-0 grid-overlay opacity-30 pointer-events-none z-0"></div>
+      {/* Background gradients conforming to AWS Console/Datadog identities (Navy, Cyan, Orange accent highlights) */}
+      <div className="absolute inset-0 bg-[#070b13] pointer-events-none z-0"></div>
+      <div className="absolute top-[-10%] left-[5%] w-[45vw] h-[45vh] rounded-full bg-gradient-to-r from-[#005f73]/15 to-[#0a9396]/5 filter blur-[120px] pointer-events-none z-0"></div>
+      <div className="absolute bottom-[10%] right-[5%] w-[40vw] h-[40vh] rounded-full bg-gradient-to-r from-[#e9d8a6]/2 via-[#ee9b00]/5 to-transparent filter blur-[100px] pointer-events-none z-0"></div>
+      <div className="absolute inset-0 grid-overlay opacity-[0.08] pointer-events-none z-0"></div>
 
-      {/* Floating AI Assistant */}
-      <div className="fixed bottom-6 right-6 z-50">
-        <button 
-          onClick={() => setIsAiAssistantOpen(prev => !prev)}
-          className="w-14 h-14 rounded-full bg-gradient-to-r from-primary to-accent flex items-center justify-center text-black font-extrabold shadow-lg cursor-pointer hover:scale-105 active:scale-95 transition-all relative btn-glow z-50"
-        >
-          <Sparkles className="w-6 h-6 animate-pulse text-black" />
-          <span className="absolute -top-1 -right-1 w-3 h-3 bg-success rounded-full border-2 border-[#030407]"></span>
-        </button>
-
-        <AnimatePresence>
-          {isAiAssistantOpen && (
-            <motion.div 
-              initial={{ opacity: 0, y: 20, scale: 0.95 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 20, scale: 0.95 }}
-              className="absolute bottom-16 right-0 w-80 glass-panel rounded-2xl p-5 border border-border-custom shadow-2xl z-50"
-            >
-              <div className="flex justify-between items-center mb-3">
-                <h4 className="font-semibold text-primary flex items-center gap-2">
-                  <Sparkles className="w-4 h-4" /> SageFlow Pilot
-                </h4>
-                <span className="text-[10px] text-success bg-success/10 px-2 py-0.5 rounded-full border border-success/20 font-bold">ONLINE</span>
-              </div>
-              <p className="text-xs text-text-muted leading-relaxed mb-4">
-                I am here to guide you through the MLOps pipeline flow.
-              </p>
-              <div className="text-[11px] text-text-muted bg-white/5 border border-white/10 rounded-lg p-3">
-                <div className="font-semibold text-foreground mb-1">Onboarding Flow:</div>
-                1. Go to <b>Datasets Ingest</b>.<br/>
-                2. Drag a CSV file or load the sample dataset.<br/>
-                3. Choose your Target label & click Retrain.<br/>
-                4. Approve the model to activate Deploy and Monitor tabs.
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-
-      {/* Command Palette Modal (Ctrl + K) */}
-      <AnimatePresence>
-        {isCommandPaletteOpen && (
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-start justify-center pt-24">
-            <motion.div 
-              initial={{ opacity: 0, y: -20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
-              className="w-full max-w-xl glass-panel rounded-2xl border border-border-custom overflow-hidden shadow-2xl"
-            >
-              <div className="p-4 border-b border-border-custom flex items-center gap-3">
-                <Search className="w-5 h-5 text-text-muted" />
-                <input 
-                  type="text" 
-                  placeholder="Search pages, pipelines, models..."
-                  value={commandQuery}
-                  onChange={(e) => setCommandQuery(e.target.value)}
-                  className="bg-transparent border-none outline-none text-foreground w-full text-base placeholder:text-text-muted"
-                  autoFocus
-                />
-                <kbd className="text-[10px] bg-white/10 border border-white/20 px-2 py-0.5 rounded text-text-muted">ESC</kbd>
-              </div>
-              <div className="p-2 max-h-64 overflow-y-auto">
-                <div className="text-[11px] font-bold text-text-muted uppercase px-3 py-2">Quick Navigation</div>
-                {[
-                  { tab: "overview", label: "Dashboard Overview" },
-                  { tab: "upload", label: "Datasets Ingest" },
-                  { tab: "pipeline", label: "Pipelines Visual DAG" },
-                  { tab: "models", label: "Model Registry" },
-                  { tab: "monitoring", label: "CloudWatch Analytics" }
-                ].map(item => (
-                  <div 
-                    key={item.tab}
-                    onClick={() => { setActiveTab(item.tab); setIsCommandPaletteOpen(false); }}
-                    className="px-3 py-2.5 rounded-lg hover:bg-white/5 cursor-pointer text-sm flex items-center justify-between text-text-muted hover:text-foreground"
-                  >
-                    <span>{item.label}</span>
-                    <ChevronRight className="w-4 h-4" />
-                  </div>
-                ))}
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* SCREEN 1: LANDING SCREEN */}
+      {/* SCREEN 1: REAL SAAS LANDING PAGE */}
       {screen === "landing" && (
-        <div className="relative min-h-screen flex flex-col justify-between py-12 px-6 overflow-hidden">
+        <div className="relative min-h-screen flex flex-col justify-between py-8 px-8 overflow-hidden z-10">
           {/* Header */}
-          <header className="w-full flex justify-between items-center z-10 px-8 py-6">
+          <header className="w-full max-w-7xl mx-auto flex justify-between items-center z-20 border-b border-white/5 pb-4">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-r from-primary to-accent flex items-center justify-center text-black font-extrabold text-xl shadow-lg shadow-primary-glow font-display">S</div>
-              <span className="font-bold text-2xl tracking-tight bg-gradient-to-r from-white to-neutral-400 bg-clip-text text-transparent font-display">SageFlow</span>
+              <div className="w-9 h-9 rounded-lg bg-gradient-to-r from-[#00e5ff] to-[#ee9b00] flex items-center justify-center text-black font-extrabold text-lg shadow-lg font-display">S</div>
+              <span className="font-bold text-xl tracking-tight bg-gradient-to-r from-white to-slate-400 bg-clip-text text-transparent font-display">SageFlow</span>
             </div>
-            <button 
-              onClick={() => { setAuthMode("login"); setScreen("auth"); }}
-              className="px-5 py-2.5 rounded-xl border border-border-custom bg-white/5 text-sm font-semibold hover:bg-white/10 transition cursor-pointer"
-            >
-              Sign In
-            </button>
+            
+            <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-slate-400">
+              <a href="#features" className="hover:text-[#00e5ff] transition">Features</a>
+              <a href="#pipelines" className="hover:text-[#00e5ff] transition">Workflow</a>
+              <a href="https://github.com/yeshrutha/SageFlow" target="_blank" className="hover:text-[#00e5ff] transition">Documentation</a>
+            </nav>
+
+            <div className="flex items-center gap-4">
+              <button 
+                onClick={() => { setAuthMode("login"); setScreen("auth"); }}
+                className="text-xs font-semibold hover:text-[#00e5ff] transition cursor-pointer"
+              >
+                Login
+              </button>
+              <button 
+                onClick={() => { setAuthMode("register"); setScreen("auth"); }}
+                className="px-4 py-2 text-xs font-bold rounded-lg bg-[#00e5ff] text-black hover:bg-[#00e5ff]/90 transition cursor-pointer"
+              >
+                Register
+              </button>
+            </div>
           </header>
 
-          {/* Simple, Product-Focused Hero Content */}
-          <main className="text-center max-w-4xl mx-auto flex flex-col items-center gap-6 mt-20 z-10">
+          {/* Landing Body Content */}
+          <main className="w-full max-w-7xl mx-auto flex-grow flex flex-col justify-center items-center py-20 text-center gap-8 z-10">
             <motion.div 
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
-              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-primary/20 bg-primary/10 text-primary text-xs font-semibold tracking-wider uppercase font-display"
+              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-[#00e5ff]/20 bg-[#00e5ff]/10 text-[#00e5ff] text-xs font-semibold tracking-wider uppercase font-display"
             >
               <Sparkle className="w-3.5 h-3.5 animate-pulse" />
-              Automated MLOps Ecosystem
+              Automated AWS MLOps Ecosystem
             </motion.div>
-            
+
             <motion.h1 
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.1 }}
-              className="text-6xl md:text-8xl font-black tracking-tight bg-gradient-to-b from-white via-neutral-100 to-neutral-500 bg-clip-text text-transparent font-display drop-shadow-[0_0_30px_rgba(255,255,255,0.05)] py-3 leading-none"
+              className="text-5xl md:text-7xl font-black font-display tracking-tight bg-gradient-to-b from-white via-slate-200 to-slate-500 bg-clip-text text-transparent py-2 leading-none max-w-4xl"
             >
               SageFlow
             </motion.h1>
 
-            <motion.h2 
+            <motion.p 
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.2 }}
-              className="text-lg md:text-xl font-bold text-accent tracking-widest uppercase font-display"
+              className="text-lg md:text-xl font-medium text-slate-300 max-w-3xl leading-relaxed"
             >
-              Automated MLOps Pipeline Platform
-            </motion.h2>
+              Build, Train, Deploy and Monitor Machine Learning Models Automatically on AWS.
+            </motion.p>
 
             <motion.p 
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.3 }}
-              className="text-base text-text-muted max-w-xl leading-relaxed mt-2"
+              className="text-sm text-slate-400 max-w-2xl leading-relaxed"
             >
-              Deploy models with confidence. Automatically validate data, train models, evaluate performance, and monitor production endpoints on AWS with zero manual overhead.
+              SageFlow automates the entire MLOps lifecycle. Upload raw tabular files, auto-detect classification or regression tasks, validate columns schema, spin up SageMaker training jobs, evaluate test splits, and deploy Real-Time endpoints with zero-downtime and live CloudWatch telemetry monitoring.
             </motion.p>
 
             <motion.div 
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.4 }}
-              className="flex flex-wrap gap-4 justify-center mt-6"
+              className="flex flex-wrap gap-4 justify-center mt-4"
             >
               <button 
-                onClick={() => { setIsLoggedIn(true); setScreen("dashboard"); setActiveTab("upload"); }}
-                className="px-8 py-4 rounded-xl bg-gradient-to-r from-primary to-[#8000df] text-white font-bold hover:scale-102 transition shadow-lg shadow-primary-glow btn-glow flex items-center gap-2 cursor-pointer text-sm"
+                onClick={() => { setAuthMode("login"); setScreen("auth"); }}
+                className="px-8 py-4 rounded-xl bg-gradient-to-r from-[#00e5ff] to-[#ee9b00] text-black font-bold hover:scale-102 transition shadow-lg flex items-center gap-2 cursor-pointer text-sm font-display"
               >
                 Get Started <ArrowRight className="w-4 h-4" />
               </button>
-              <button 
-                onClick={() => { setIsLoggedIn(true); setScreen("dashboard"); }}
-                className="px-8 py-4 rounded-xl border border-border-custom bg-white/5 font-semibold hover:bg-white/10 transition cursor-pointer text-sm"
+              <a 
+                href="https://github.com/yeshrutha/SageFlow" 
+                target="_blank"
+                className="px-8 py-4 rounded-xl border border-white/10 bg-white/5 font-semibold hover:bg-white/10 transition cursor-pointer text-sm"
               >
                 Read Documentation
-              </button>
+              </a>
             </motion.div>
           </main>
 
-          {/* Spacer to center hero vertically under flex justify-between */}
-          <div className="h-8"></div>
+          {/* Simple, Professional Capabilities Bento Cards */}
+          <section id="features" className="w-full max-w-7xl mx-auto py-16 grid grid-cols-1 md:grid-cols-3 gap-6 z-10 border-t border-white/5">
+            <div className="glass-card p-6 rounded-2xl border border-white/5">
+              <div className="w-10 h-10 rounded-full bg-[#00e5ff]/10 flex items-center justify-center text-[#00e5ff] mb-4">
+                <Database className="w-5 h-5" />
+              </div>
+              <h4 className="font-display font-semibold text-lg text-white">Dynamic Schema Profiling</h4>
+              <p className="text-xs text-slate-400 mt-2 leading-relaxed">
+                Audits CSV columns, missing-value percentage counts, formats, and auto-detects ML task types (Binary Classification, Multiclass, Regression).
+              </p>
+            </div>
+
+            <div className="glass-card p-6 rounded-2xl border border-white/5">
+              <div className="w-10 h-10 rounded-full bg-[#ee9b00]/10 flex items-center justify-center text-[#ee9b00] mb-4">
+                <Cpu className="w-5 h-5" />
+              </div>
+              <h4 className="font-display font-semibold text-lg text-white">SageMaker Pipelines</h4>
+              <p className="text-xs text-slate-400 mt-2 leading-relaxed">
+                Managed S3 dataset updates trigger validation Lambdas, preprocessing containers, XGBoost training estimators, and metric condition check scoring.
+              </p>
+            </div>
+
+            <div className="glass-card p-6 rounded-2xl border border-white/5">
+              <div className="w-10 h-10 rounded-full bg-[#00c853]/10 flex items-center justify-center text-[#00c853] mb-4">
+                <Globe className="w-5 h-5" />
+              </div>
+              <h4 className="font-display font-semibold text-lg text-white">Zero-Downtime Serving</h4>
+              <p className="text-xs text-slate-400 mt-2 leading-relaxed">
+                Approve newly generated models to execute zero-downtime rolling updates on Real-Time endpoints with automatic rollbacks.
+              </p>
+            </div>
+          </section>
+
+          {/* Footer */}
+          <footer className="w-full max-w-7xl mx-auto border-t border-white/5 pt-8 mt-8 flex flex-col md:flex-row justify-between items-center gap-4 text-xs text-slate-500 z-10">
+            <div>&copy; 2026 SageFlow MLOps. Developed as a professional AWS cloud serving solution.</div>
+            <div className="flex gap-6">
+              <a href="https://github.com/yeshrutha/SageFlow" target="_blank" className="hover:text-white transition">GitHub Repository</a>
+              <a href="#" className="hover:text-white transition">Privacy Policy</a>
+              <a href="#" className="hover:text-white transition">Terms of Service</a>
+            </div>
+          </footer>
         </div>
       )}
 
-      {/* SCREEN 2: AUTH SCREEN */}
+      {/* SCREEN 2: LOGIN / REGISTER (SECURE FORM) */}
       {screen === "auth" && (
-        <div className="min-h-screen flex items-center justify-center p-6 relative">
+        <div className="min-h-screen flex items-center justify-center p-6 z-10 relative">
           <button 
             onClick={() => setScreen("landing")}
-            className="absolute top-8 left-8 flex items-center gap-2 text-sm text-text-muted hover:text-foreground"
+            className="absolute top-8 left-8 flex items-center gap-2 text-sm text-slate-400 hover:text-white transition cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" /> Back to Home
           </button>
           
           <motion.div 
-            initial={{ opacity: 0, scale: 0.95 }}
+            initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="w-full max-w-md glass-panel rounded-2xl border border-border-custom p-8 shadow-2xl"
+            className="w-full max-w-md glass-panel rounded-2xl border border-white/10 p-8 shadow-2xl z-20"
           >
             <div className="text-center mb-6">
-              <div className="w-12 h-12 rounded-xl bg-gradient-to-r from-primary to-accent flex items-center justify-center text-black font-extrabold text-2xl mx-auto shadow-lg mb-3">S</div>
-              <h3 className="text-2xl font-bold tracking-tight">
-                {authMode === "login" && "Welcome Back"}
-                {authMode === "register" && "Create Account"}
-                {authMode === "forgot" && "Reset Password"}
+              <div className="w-11 h-11 rounded-lg bg-gradient-to-r from-[#00e5ff] to-[#ee9b00] flex items-center justify-center text-black font-extrabold text-xl mx-auto shadow-lg mb-3 font-display">S</div>
+              <h3 className="text-xl font-bold font-display tracking-tight text-white">
+                {authMode === "login" && "Login to SageFlow"}
+                {authMode === "register" && "Create Developer Account"}
+                {authMode === "forgot" && "Recover Account Password"}
               </h3>
-              <p className="text-xs text-text-muted mt-1">
-                {authMode === "login" && "Enter credentials to access SageFlow dashboard"}
-                {authMode === "register" && "Get started with automated AWS MLOps"}
-                {authMode === "forgot" && "Enter your email to receive recovery instructions"}
+              <p className="text-xs text-slate-400 mt-1">
+                {authMode === "login" && "Enter your email credentials to access workspace dashboard"}
+                {authMode === "register" && "Access professional MLOps pipeline hosting"}
+                {authMode === "forgot" && "Instructions will be emailed to your inbox"}
               </p>
             </div>
 
-            <form onSubmit={handleLogin} className="flex flex-col gap-4">
+            {authError && (
+              <div className="mb-4 p-3 bg-red-500/10 border border-red-500/20 text-red-400 text-xs rounded-lg flex items-center gap-2">
+                <AlertTriangle className="w-4.5 h-4.5" />
+                <span>{authError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleAuthSubmit} className="flex flex-col gap-4">
               {authMode === "register" && (
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-semibold text-text-muted">Full Name</label>
-                  <input type="text" placeholder="John Doe" required className="w-full bg-[#121622] border border-border-custom rounded-lg p-3 text-sm outline-none text-foreground focus:border-primary" />
+                  <label className="text-xs font-semibold text-slate-400">Full Name</label>
+                  <input 
+                    type="text" 
+                    placeholder="John Doe" 
+                    required 
+                    value={nameInput}
+                    onChange={(e) => setNameInput(e.target.value)}
+                    className="w-full bg-[#0d121f] border border-white/10 rounded-lg p-3 text-sm outline-none text-white focus:border-[#00e5ff]" 
+                  />
                 </div>
               )}
               
               <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-semibold text-text-muted">Email Address</label>
+                <label className="text-xs font-semibold text-slate-400">Email Address</label>
                 <input 
                   type="email" 
-                  placeholder="demo@sageflow.io" 
+                  placeholder="name@company.com" 
                   required 
-                  value={userEmail}
-                  onChange={(e) => setUserEmail(e.target.value)}
-                  className="w-full bg-[#121622] border border-border-custom rounded-lg p-3 text-sm outline-none text-foreground focus:border-primary" 
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  className="w-full bg-[#0d121f] border border-white/10 rounded-lg p-3 text-sm outline-none text-white focus:border-[#00e5ff]" 
                 />
               </div>
 
               {authMode !== "forgot" && (
                 <div className="flex flex-col gap-1.5">
                   <div className="flex justify-between items-center">
-                    <label className="text-xs font-semibold text-text-muted">Password</label>
+                    <label className="text-xs font-semibold text-slate-400">Password</label>
                     {authMode === "login" && (
-                      <span onClick={() => setAuthMode("forgot")} className="text-xs text-primary hover:underline cursor-pointer">Forgot password?</span>
+                      <span onClick={() => setAuthMode("forgot")} className="text-xs text-[#00e5ff] hover:underline cursor-pointer">Forgot?</span>
                     )}
                   </div>
-                  <input type="password" placeholder="••••••••" required className="w-full bg-[#121622] border border-border-custom rounded-lg p-3 text-sm outline-none text-foreground focus:border-primary" />
+                  <input 
+                    type="password" 
+                    placeholder="••••••••" 
+                    required 
+                    value={passwordInput}
+                    onChange={(e) => setPasswordInput(e.target.value)}
+                    className="w-full bg-[#0d121f] border border-white/10 rounded-lg p-3 text-sm outline-none text-white focus:border-[#00e5ff]" 
+                  />
                 </div>
               )}
 
-              <button type="submit" className="w-full bg-gradient-to-r from-primary to-[#8000df] text-white py-3 rounded-lg font-semibold hover:scale-101 active:scale-99 transition mt-2 shadow-lg btn-glow">
+              <button type="submit" className="w-full bg-gradient-to-r from-[#00e5ff] to-[#ee9b00] text-black py-3 rounded-lg font-bold hover:scale-101 active:scale-99 transition mt-2 shadow-lg btn-glow font-display">
                 {authMode === "login" && "Sign In"}
-                {authMode === "register" && "Create Account"}
-                {authMode === "forgot" && "Send Verification Link"}
+                {authMode === "register" && "Register Workspace"}
+                {authMode === "forgot" && "Send Reset Link"}
               </button>
             </form>
 
-            <div className="relative flex items-center justify-center my-5">
-              <div className="w-full border-t border-border-custom"></div>
-              <span className="absolute bg-[#0f121d] px-3 text-[10px] text-text-muted uppercase">or continue with</span>
-            </div>
-
-            <button 
-              onClick={() => { setIsLoggedIn(true); setScreen("dashboard"); }}
-              className="w-full bg-white/5 border border-border-custom hover:bg-white/10 text-foreground py-2.5 rounded-lg text-sm font-semibold transition flex items-center justify-center gap-2 cursor-pointer"
-            >
-              Sign In with Google (Demo)
-            </button>
-
-            <div className="text-center text-xs text-text-muted mt-6">
+            <div className="text-center text-xs text-slate-400 mt-6 border-t border-white/5 pt-4">
               {authMode === "login" ? (
-                <>Don't have an account? <span onClick={() => setAuthMode("register")} className="text-primary hover:underline cursor-pointer">Sign up</span></>
+                <>New to SageFlow? <span onClick={() => setAuthMode("register")} className="text-[#00e5ff] hover:underline cursor-pointer">Create account</span></>
               ) : (
-                <>Already have an account? <span onClick={() => setAuthMode("login")} className="text-primary hover:underline cursor-pointer">Sign in</span></>
+                <>Already registered? <span onClick={() => setAuthMode("login")} className="text-[#00e5ff] hover:underline cursor-pointer">Sign in</span></>
               )}
             </div>
           </motion.div>
@@ -695,56 +984,85 @@ export default function App() {
 
       {/* SCREEN 3: MAIN DASHBOARD */}
       {screen === "dashboard" && (
-        <div className="min-h-screen flex">
-          {/* Sidebar */}
-          <aside className="w-72 border-r border-border-custom bg-[#07090e] p-6 flex flex-col justify-between fixed top-0 bottom-0 z-20">
-            <div className="flex flex-col gap-8">
-              {/* Logo */}
+        <div className="min-h-screen flex z-10 relative">
+          
+          {/* Sidebar Navigation */}
+          <aside className="w-72 border-r border-white/5 bg-[#090d16] p-6 flex flex-col justify-between fixed top-0 bottom-0 z-20">
+            <div className="flex flex-col gap-6">
+              {/* Logo & Version */}
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-lg bg-gradient-to-r from-primary to-accent flex items-center justify-center text-black font-extrabold text-lg shadow-lg shadow-primary-glow">S</div>
-                  <span className="font-bold text-xl tracking-tight bg-gradient-to-r from-white to-neutral-400 bg-clip-text text-transparent font-display">SageFlow</span>
+                  <div className="w-8.5 h-8.5 rounded-lg bg-gradient-to-r from-[#00e5ff] to-[#ee9b00] flex items-center justify-center text-black font-extrabold text-lg shadow-lg">S</div>
+                  <span className="font-bold text-lg tracking-tight bg-gradient-to-r from-white to-slate-400 bg-clip-text text-transparent font-display">SageFlow</span>
                 </div>
-                <div className="text-[10px] font-bold px-2 py-0.5 rounded bg-white/5 border border-white/10 text-accent font-display">v2.1</div>
+                <div className="text-[10px] font-bold px-2 py-0.5 rounded bg-white/5 border border-white/10 text-[#00e5ff] font-display">SaaS PRO</div>
               </div>
 
-              {/* Navigation Group */}
-              <nav className="flex flex-col gap-1">
+              {/* Workspace Selector (Multi-Project Scoping!) */}
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Active Workspace</label>
+                <div className="flex items-center gap-2">
+                  <select 
+                    value={selectedProject?.id || ""}
+                    onChange={(e) => {
+                      const proj = projects.find(p => p.id === e.target.value);
+                      if (proj) setSelectedProject(proj);
+                    }}
+                    className="bg-[#0e1422] border border-white/10 rounded-lg p-2.5 text-xs text-white outline-none w-full cursor-pointer focus:border-[#00e5ff]"
+                  >
+                    {projects.map(proj => (
+                      <option key={proj.id} value={proj.id}>{proj.name}</option>
+                    ))}
+                  </select>
+                  <button 
+                    onClick={() => setShowAddProject(true)}
+                    className="p-2.5 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 text-white transition cursor-pointer"
+                    title="Create New Project"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Sidebar Tabs */}
+              <nav className="flex flex-col gap-0.5 mt-2">
                 {[
+                  { id: "overview", label: "Dashboard", icon: Layers },
                   { id: "upload", label: "Datasets Ingest", icon: UploadCloud },
-                  { id: "overview", label: "Dashboard Overview", icon: Layers },
-                  { id: "pipeline", label: "Pipelines DAG", icon: GitBranch },
+                  { id: "pipeline", label: "Pipeline DAG", icon: GitBranch },
                   { id: "models", label: "Model Registry", icon: Cpu },
-                  { id: "compare", label: "Compare Models", icon: Columns },
                   { id: "deployments", label: "Deployments", icon: Globe },
+                  { id: "logs", label: "Searchable Logs", icon: ConsoleIcon },
                   { id: "api", label: "API Explorer", icon: Terminal },
-                  { id: "monitoring", label: "Monitoring metrics", icon: LineChart },
+                  { id: "monitoring", label: "Monitoring Telemetry", icon: LineChart },
                   { id: "settings", label: "Settings", icon: Settings }
                 ].map((item) => (
                   <button
                     key={item.id}
                     onClick={() => setActiveTab(item.id)}
-                    className={`flex items-center gap-3.5 px-4 py-3 rounded-xl text-sm font-semibold tracking-wide border border-transparent transition-all cursor-pointer ${activeTab === item.id ? "bg-primary/10 border-primary/20 text-white font-bold" : "text-text-muted hover:text-foreground hover:bg-white/5"}`}
+                    className={`flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-semibold border border-transparent transition-all cursor-pointer ${activeTab === item.id ? "bg-[#00e5ff]/10 border-[#00e5ff]/20 text-white font-bold" : "text-slate-400 hover:text-white hover:bg-white/5"}`}
                   >
-                    <item.icon className={`w-4 h-4 ${activeTab === item.id ? "text-primary" : "text-text-muted"}`} />
+                    <item.icon className={`w-4 h-4 ${activeTab === item.id ? "text-[#00e5ff]" : "text-slate-400"}`} />
                     {item.label}
                   </button>
                 ))}
               </nav>
             </div>
 
-            {/* Sidebar Footer */}
-            <div className="border-t border-border-custom pt-4 flex items-center justify-between">
+            {/* Sidebar User Footer */}
+            <div className="border-t border-white/5 pt-4 flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-full bg-primary/20 border border-primary/40 flex items-center justify-center text-primary text-xs font-bold font-display">U</div>
-                <div className="flex flex-col">
-                  <span className="text-xs font-bold text-foreground">Demo Admin</span>
-                  <span className="text-[10px] text-text-muted">admin@sageflow.io</span>
+                <div className="w-8 h-8 rounded-full bg-[#00e5ff]/20 border border-[#00e5ff]/40 flex items-center justify-center text-[#00e5ff] text-xs font-bold font-display">
+                  {user?.name?.[0]?.toUpperCase() || "D"}
+                </div>
+                <div className="flex flex-col max-w-[140px]">
+                  <span className="text-xs font-bold text-white truncate">{user?.name || "Demo User"}</span>
+                  <span className="text-[10px] text-slate-500 truncate">{user?.email || "demo@sageflow.io"}</span>
                 </div>
               </div>
               <button 
-                onClick={() => { setIsLoggedIn(false); setScreen("landing"); }}
-                className="p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 text-text-muted hover:text-error transition cursor-pointer"
+                onClick={handleLogout}
+                className="p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-red-500/10 hover:border-red-500/20 text-slate-400 hover:text-red-400 transition cursor-pointer"
                 title="Sign Out"
               >
                 <LogOut className="w-4 h-4" />
@@ -752,45 +1070,26 @@ export default function App() {
             </div>
           </aside>
 
-          {/* Main Workspace content */}
+          {/* Main workspace container */}
           <main className="ml-72 flex-grow min-h-screen flex flex-col">
             
-            {/* Top Navbar with global Pipeline Stage indicator */}
-            <header className="h-20 border-b border-border-custom bg-[#030407]/75 backdrop-blur-md px-8 flex justify-between items-center sticky top-0 z-10">
-              {/* Stepper Stage Tracker */}
+            {/* Top Workspace Navbar */}
+            <header className="h-16 border-b border-white/5 bg-[#070b13]/70 backdrop-blur-md px-8 flex justify-between items-center sticky top-0 z-10">
+              {/* Stepper Stage Indicator */}
               <div className="flex flex-col">
-                <span className="text-[10px] text-text-muted uppercase font-bold tracking-wider">Stage Onboarding</span>
-                <span className="text-sm font-bold text-accent flex items-center gap-2 mt-0.5">
-                  <span className="w-2 h-2 rounded-full bg-accent animate-pulse"></span>
-                  {getStageName()}
+                <span className="text-[9px] text-slate-400 uppercase font-bold tracking-wider">Project: {selectedProject?.name}</span>
+                <span className="text-xs font-bold text-[#00e5ff] flex items-center gap-2 mt-0.5">
+                  <span className="w-2 h-2 rounded-full bg-[#00e5ff] animate-pulse"></span>
+                  {activeDataset ? `Dataset active: ${activeDataset.name}` : "Awaiting Dataset Ingestion"}
                 </span>
               </div>
 
-              {/* Visual Pipeline step chain */}
-              <div className="hidden lg:flex items-center gap-4 text-xs font-semibold text-text-muted">
-                {[
-                  { step: 2, name: "Ingest" },
-                  { step: 3, name: "Validate" },
-                  { step: 4, name: "Train" },
-                  { step: 5, name: "Evaluate" },
-                  { step: 6, name: "Deploy" },
-                  { step: 7, name: "Monitor" }
-                ].map((s, idx) => (
-                  <React.Fragment key={s.step}>
-                    <span className={`transition-all ${pipelineStep === s.step ? "text-primary font-bold text-sm bg-primary/10 border border-primary/20 px-2.5 py-1 rounded-lg" : pipelineStep > s.step ? "text-success" : "text-text-muted"}`}>
-                      {s.name}
-                    </span>
-                    {idx < 5 && <ChevronRight className="w-4.5 h-4.5 text-text-muted/30" />}
-                  </React.Fragment>
-                ))}
-              </div>
-
-              {/* Action utilities */}
+              {/* Nav Utilities */}
               <div className="flex items-center gap-4 relative">
-                {/* Search trigger */}
+                {/* Search query trigger */}
                 <button 
                   onClick={() => setIsCommandPaletteOpen(true)}
-                  className="p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 text-text-muted hover:text-foreground transition cursor-pointer"
+                  className="p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
                   title="Search Palette"
                 >
                   <Search className="w-4 h-4" />
@@ -798,8 +1097,8 @@ export default function App() {
 
                 {/* Theme Toggle */}
                 <button 
-                  onClick={toggleTheme}
-                  className="p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 text-text-muted hover:text-foreground transition cursor-pointer"
+                  onClick={handleThemeChange}
+                  className="p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
                 >
                   {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
                 </button>
@@ -808,11 +1107,11 @@ export default function App() {
                 <div className="relative">
                   <button 
                     onClick={() => setShowNotifications(prev => !prev)}
-                    className="p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 text-text-muted hover:text-foreground transition cursor-pointer relative"
+                    className="p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer relative"
                   >
                     <Bell className="w-4 h-4" />
                     {notifications.some(n => n.unread) && (
-                      <span className="absolute top-1 right-1 w-2 h-2 bg-error rounded-full border-2 border-[#090b11]"></span>
+                      <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full border-2 border-[#090b11]"></span>
                     )}
                   </button>
 
@@ -822,19 +1121,19 @@ export default function App() {
                         initial={{ opacity: 0, y: 10 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: 10 }}
-                        className="absolute right-0 mt-3 w-80 glass-panel rounded-xl border border-border-custom shadow-2xl p-4 z-30"
+                        className="absolute right-0 mt-3 w-80 glass-panel rounded-xl border border-white/10 shadow-2xl p-4 z-30"
                       >
-                        <h4 className="font-semibold text-sm mb-2 border-b border-border-custom pb-2 flex justify-between items-center">
+                        <h4 className="font-semibold text-sm mb-2 border-b border-white/5 pb-2 flex justify-between items-center text-white">
                           Notifications
-                          <span className="text-[10px] text-primary hover:underline cursor-pointer" onClick={() => setNotifications(prev => prev.map(n => ({...n, unread: false})))}>Mark all read</span>
+                          <span className="text-[10px] text-[#00e5ff] hover:underline cursor-pointer" onClick={() => setNotifications(prev => prev.map(n => ({...n, unread: false})))}>Mark all read</span>
                         </h4>
                         <div className="flex flex-col gap-2.5 max-h-60 overflow-y-auto">
                           {notifications.map(n => (
-                            <div key={n.id} className={`p-2.5 rounded-lg border text-xs leading-relaxed relative ${n.unread ? "bg-white/5 border-border-custom font-medium" : "bg-transparent border-transparent text-text-muted"}`}>
+                            <div key={n.id} className={`p-2.5 rounded-lg border text-xs leading-relaxed relative ${n.unread ? "bg-white/5 border-white/5 font-medium text-white" : "bg-transparent border-transparent text-slate-400"}`}>
                               <div className="flex items-center gap-2 mb-1">
-                                <span className={`w-1.5 h-1.5 rounded-full ${n.type === "success" ? "bg-success" : n.type === "error" ? "bg-error" : "bg-accent"}`}></span>
-                                <span className="font-semibold capitalize text-foreground">{n.type}</span>
-                                <span className="text-[10px] text-text-muted ml-auto">{n.time}</span>
+                                <span className={`w-1.5 h-1.5 rounded-full ${n.type === "success" ? "bg-green-500" : n.type === "error" ? "bg-red-500" : "bg-[#00e5ff]"}`}></span>
+                                <span className="font-semibold capitalize">{n.type}</span>
+                                <span className="text-[10px] text-slate-500 ml-auto">{n.time}</span>
                               </div>
                               <div>{n.text}</div>
                             </div>
@@ -847,43 +1146,113 @@ export default function App() {
               </div>
             </header>
 
-            {/* Main Subviews container */}
+            {/* TAB CONTENT HOOKS */}
             <div className="p-8 flex-grow">
               
-              {/* EMPTY STATES HOOK (Active for all tabs except Upload & Settings if no dataset is uploaded) */}
-              {!dataset && activeTab !== "upload" && activeTab !== "settings" ? (
+              {/* MODAL: ADD NEW PROJECT */}
+              {showAddProject && (
+                <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-6">
+                  <motion.div 
+                    initial={{ opacity: 0, scale: 0.95 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    className="w-full max-w-md glass-panel border border-white/10 rounded-2xl p-6 shadow-2xl"
+                  >
+                    <h3 className="text-lg font-bold font-display text-white mb-2">Create New MLOps Project</h3>
+                    <form onSubmit={createProject} className="flex flex-col gap-4 mt-4">
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-xs font-semibold text-slate-400">Project Name</label>
+                        <input 
+                          type="text" 
+                          placeholder="Fraud Classification" 
+                          required 
+                          value={newProjectName}
+                          onChange={(e) => setNewProjectName(e.target.value)}
+                          className="bg-[#0e1422] border border-white/10 rounded-lg p-2.5 text-xs text-white outline-none focus:border-[#00e5ff]"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-xs font-semibold text-slate-400">Description</label>
+                        <textarea 
+                          placeholder="Flag fraud transaction nodes in S3." 
+                          rows={3}
+                          value={newProjectDesc}
+                          onChange={(e) => setNewProjectDesc(e.target.value)}
+                          className="bg-[#0e1422] border border-white/10 rounded-lg p-2.5 text-xs text-white outline-none focus:border-[#00e5ff]"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-3 mt-2">
+                        <button 
+                          type="button" 
+                          onClick={() => setShowAddProject(false)}
+                          className="px-4 py-2 bg-white/5 border border-white/10 rounded-lg text-xs font-semibold hover:bg-white/10 transition cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button 
+                          type="submit" 
+                          className="px-4 py-2 bg-[#00e5ff] text-black font-bold rounded-lg text-xs hover:scale-102 transition cursor-pointer"
+                        >
+                          Create Project
+                        </button>
+                      </div>
+                    </form>
+                  </motion.div>
+                </div>
+              )}
+
+              {/* EMPTY STATE CHECKS: Active for all pages except Datasets Ingest & Settings if no dataset is uploaded */}
+              {!activeDataset && activeTab !== "upload" && activeTab !== "settings" ? (
                 <div className="max-w-xl mx-auto text-center mt-20 flex flex-col items-center gap-6">
-                  <div className="w-16 h-16 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-primary shadow-lg animate-float">
+                  <div className="w-16 h-16 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-[#00e5ff] shadow-lg animate-float">
                     <Database className="w-7 h-7" />
                   </div>
                   <div>
-                    <h3 className="font-display font-semibold text-2xl text-foreground">Ingestion & Model Required</h3>
-                    <p className="text-sm text-text-muted mt-2 leading-relaxed">
-                      This MLOps dashboard panel is empty because no training pipeline has run yet. Upload a dataset file to validate metrics, compile models, and activate serving.
+                    <h3 className="font-display font-semibold text-2xl text-white">Ingestion & Model Required</h3>
+                    <p className="text-sm text-slate-400 mt-2 leading-relaxed">
+                      This workspace is empty. To activate the Overview, Pipeline, Registry, and Deployments dashboards, please upload a tabular dataset file first.
                     </p>
                   </div>
                   <button 
                     onClick={() => setActiveTab("upload")}
-                    className="px-6 py-3 bg-gradient-to-r from-primary to-[#8000df] text-white font-bold rounded-xl text-xs hover:scale-102 transition shadow-lg btn-glow cursor-pointer"
+                    className="px-6 py-3 bg-gradient-to-r from-[#00e5ff] to-[#ee9b00] text-black font-bold rounded-xl text-xs hover:scale-102 transition shadow-lg btn-glow cursor-pointer font-display"
                   >
                     Go to Datasets Ingest Tab
                   </button>
                 </div>
               ) : (
                 <>
-                  {/* TAB: DATASETS INGEST (UPLOAD) */}
+                  {/* TAB: DATASETS INGEST */}
                   {activeTab === "upload" && (
                     <div className="max-w-4xl mx-auto flex flex-col gap-6">
-                      <div className="glass-card rounded-2xl p-8">
-                        <h2 className="font-display font-semibold text-2xl mb-2">Ingest New MLOps Dataset</h2>
-                        <p className="text-sm text-text-muted mb-6">Upload a CSV dataset file containing feature variables to trigger validation and SageMaker training.</p>
+                      <div className="glass-card rounded-2xl p-8 border border-white/5">
+                        <h2 className="font-display font-semibold text-2xl text-white">Datasets Ingestion Registry</h2>
+                        <p className="text-sm text-slate-400 mt-1 mb-6">Upload raw training datasets directly to secure S3 storage pipelines under the project scope.</p>
 
-                        {dataset && (
-                          <div className="mb-4 flex items-center justify-between p-3.5 bg-white/5 border border-primary/20 rounded-xl">
-                            <span className="text-xs font-semibold text-primary">Active Dataset: <b>{dataset.name}</b></span>
-                            <button onClick={resetDataset} className="text-xs text-error hover:underline flex items-center gap-1 cursor-pointer">
-                              <Trash2 className="w-3.5 h-3.5" /> Reset Dataset
-                            </button>
+                        {datasets.length > 0 && (
+                          <div className="mb-6 flex flex-col gap-2">
+                            <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Ingested Files List</span>
+                            <div className="grid grid-cols-1 gap-2">
+                              {datasets.map(d => (
+                                <div key={d.id} className={`flex items-center justify-between p-3.5 rounded-xl border transition cursor-pointer ${activeDataset?.id === d.id ? "bg-[#00e5ff]/5 border-[#00e5ff]/30 text-white" : "bg-white/2 border-white/5 text-slate-400 hover:text-white"}`}>
+                                  <div onClick={() => { setActiveDataset(d); setSelectedTarget(d.targetColumn); }} className="flex items-center gap-3 flex-grow">
+                                    <FileText className="w-5 h-5 text-[#00e5ff]" />
+                                    <div className="flex flex-col">
+                                      <span className="text-xs font-bold text-white">{d.name}</span>
+                                      <span className="text-[10px] text-slate-500">{d.rows} rows | {d.columns.length} features | Uploaded {new Date(d.uploadTime).toLocaleDateString()}</span>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-3">
+                                    <button 
+                                      onClick={() => deleteDataset(d.id)}
+                                      className="p-1.5 rounded-lg bg-white/5 border border-white/10 hover:border-red-500/20 hover:text-red-400 transition cursor-pointer"
+                                      title="Delete Dataset"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         )}
 
@@ -892,22 +1261,22 @@ export default function App() {
                             onDragEnter={handleDrag}
                             onDragOver={handleDrag}
                             onDragLeave={handleDrag}
-                            onDrop={handleDrop}
-                            className={`border-2 border-dashed rounded-2xl p-12 text-center transition-all flex flex-col items-center justify-center cursor-pointer ${dragActive ? "border-primary bg-primary/5" : "border-border-custom hover:border-primary hover:bg-primary/2"}`}
+                            onDrop={handleFileDrop}
+                            className={`border-2 border-dashed rounded-2xl p-12 text-center transition-all flex flex-col items-center justify-center cursor-pointer ${dragActive ? "border-[#00e5ff] bg-[#00e5ff]/5" : "border-white/10 hover:border-[#00e5ff] hover:bg-[#00e5ff]/2"}`}
                           >
-                            <UploadCloud className="w-16 h-16 text-primary mb-4 animate-bounce" />
-                            <h4 className="font-semibold text-lg mb-2">Drag and drop dataset CSV here</h4>
-                            <p className="text-xs text-text-muted mb-4">Supports CSV format with header row (max 20MB)</p>
+                            <UploadCloud className="w-16 h-16 text-[#00e5ff] mb-4 animate-bounce" />
+                            <h4 className="font-semibold text-lg mb-1 text-white">Drag and drop file here</h4>
+                            <p className="text-xs text-slate-400 mb-4">Supports standard CSV formats with header rows (Max 20MB)</p>
                             
-                            <div className="flex flex-col sm:flex-row gap-4 mt-2 justify-center items-center">
-                              <label className="px-5 py-2.5 bg-primary rounded-xl text-xs font-bold text-white shadow-lg cursor-pointer hover:scale-102 transition shadow-primary-glow btn-glow">
+                            <div className="flex flex-col sm:flex-row gap-4 items-center justify-center">
+                              <label className="px-5 py-2.5 bg-[#00e5ff] rounded-xl text-xs font-bold text-black shadow-lg cursor-pointer hover:scale-102 transition shadow-primary-glow btn-glow font-display">
                                 Browse Local File
-                                <input type="file" onChange={handleFileSelect} className="hidden" accept=".csv" />
+                                <input type="file" id="csv-file-input" onChange={handleFileSelectChange} className="hidden" accept=".csv" />
                               </label>
-                              <span className="text-xs text-text-muted">or</span>
+                              <span className="text-xs text-slate-500">or</span>
                               <button 
                                 onClick={loadSampleDataset}
-                                className="text-xs text-primary hover:underline font-bold cursor-pointer"
+                                className="text-xs text-[#00e5ff] hover:underline font-bold cursor-pointer"
                               >
                                 Load Sample Training Dataset
                               </button>
@@ -916,75 +1285,79 @@ export default function App() {
                         )}
 
                         {uploadState === "uploading" && (
-                          <div className="border border-border-custom rounded-2xl p-12 text-center flex flex-col items-center justify-center gap-4">
-                            <Loader2 className="w-10 h-10 text-primary animate-spin" />
-                            <h4 className="font-semibold text-base">Uploading raw data file to S3 Bucket...</h4>
+                          <div className="border border-white/5 rounded-2xl p-12 text-center flex flex-col items-center justify-center gap-4">
+                            <Loader2 className="w-10 h-10 text-[#00e5ff] animate-spin" />
+                            <h4 className="font-semibold text-base text-white">Uploading raw file to S3 storage bucket...</h4>
                             <div className="w-full max-w-md bg-white/5 rounded-full h-2 overflow-hidden border border-white/5">
-                              <div className="bg-primary h-full transition-all duration-150" style={{ width: `${uploadProgress}%` }}></div>
+                              <div className="bg-[#00e5ff] h-full transition-all duration-150" style={{ width: `${uploadProgress}%` }}></div>
                             </div>
-                            <div className="text-xs text-text-muted">{uploadProgress}% complete</div>
+                            <div className="text-xs text-slate-500">{uploadProgress}% complete</div>
                           </div>
                         )}
 
-                        {uploadState === "completed" && dataset && (
-                          <div className="flex flex-col gap-6">
-                            <div className="p-4 bg-success/10 border border-success/20 rounded-xl flex items-center justify-between">
+                        {uploadState === "completed" && activeDataset && (
+                          <div className="flex flex-col gap-6 animate-fadeIn">
+                            <div className="p-4 bg-green-500/10 border border-green-500/20 rounded-xl flex items-center justify-between">
                               <div className="flex items-center gap-3">
-                                <CheckCircle2 className="w-6 h-6 text-success" />
+                                <CheckCircle2 className="w-6 h-6 text-green-400" />
                                 <div>
-                                  <div className="font-bold text-sm text-foreground">File Upload Successful</div>
-                                  <div className="text-xs text-text-muted">{dataset.name} ({(dataset.sizeBytes / 1024).toFixed(1)} KB) uploaded to S3.</div>
+                                  <div className="font-bold text-sm text-white">File Upload Successful</div>
+                                  <div className="text-xs text-slate-400">{activeDataset.name} parsed and registered in S3 location.</div>
                                 </div>
                               </div>
-                              <button onClick={() => setUploadState("idle")} className="text-xs text-text-muted hover:text-foreground">Clear</button>
+                              <button onClick={() => setUploadState("idle")} className="text-xs text-slate-500 hover:text-white">Upload Another</button>
                             </div>
 
-                            {/* Column details & missing value detection */}
-                            <div className="border border-border-custom rounded-xl p-5">
-                              <h4 className="font-semibold text-sm mb-3">Dataset Statistics & Preview</h4>
-                              <div className="grid grid-cols-3 gap-4 mb-5 text-center">
-                                <div className="bg-white/2 border border-border-custom rounded-lg p-3">
-                                  <div className="text-[10px] font-semibold text-text-muted uppercase">Total Rows</div>
-                                  <div className="text-xl font-bold mt-1">{dataset.rows}</div>
+                            {/* Schema Statistics Analysis */}
+                            <div className="border border-white/5 rounded-xl p-5 bg-[#0d121f]">
+                              <h4 className="font-semibold text-sm mb-3 text-white">Dynamic Dataset Schema Analysis</h4>
+                              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-5 text-center">
+                                <div className="bg-white/2 border border-white/5 rounded-lg p-3">
+                                  <div className="text-[10px] font-semibold text-slate-500 uppercase">Total Rows</div>
+                                  <div className="text-xl font-bold mt-1 text-white">{activeDataset.rows}</div>
                                 </div>
-                                <div className="bg-white/2 border border-border-custom rounded-lg p-3">
-                                  <div className="text-[10px] font-semibold text-text-muted uppercase">Total Columns</div>
-                                  <div className="text-xl font-bold mt-1">{dataset.columns.length}</div>
+                                <div className="bg-white/2 border border-white/5 rounded-lg p-3">
+                                  <div className="text-[10px] font-semibold text-slate-500 uppercase">Numeric Columns</div>
+                                  <div className="text-xl font-bold mt-1 text-[#00e5ff]">{activeDataset.numericColumns?.length || 0}</div>
                                 </div>
-                                <div className="bg-white/2 border border-border-custom rounded-lg p-3">
-                                  <div className="text-[10px] font-semibold text-text-muted uppercase">Missing Cells</div>
-                                  <div className="text-xl font-bold mt-1 text-success">{(dataset.missingPct * 100).toFixed(1)}%</div>
+                                <div className="bg-white/2 border border-white/5 rounded-lg p-3">
+                                  <div className="text-[10px] font-semibold text-slate-500 uppercase">Categorical Columns</div>
+                                  <div className="text-xl font-bold mt-1 text-[#ee9b00]">{activeDataset.categoricalColumns?.length || 0}</div>
+                                </div>
+                                <div className="bg-white/2 border border-white/5 rounded-lg p-3">
+                                  <div className="text-[10px] font-semibold text-slate-500 uppercase">Auto-detected ML Task</div>
+                                  <div className="text-xs font-bold mt-2 text-green-400 uppercase truncate">{activeDataset.taskType}</div>
                                 </div>
                               </div>
 
                               <div className="flex items-center justify-between mb-3 text-xs">
-                                <span className="font-semibold text-text-muted">Select Target Column (Y-Label):</span>
+                                <span className="font-semibold text-slate-400">Select Target Column (Y-Label):</span>
                                 <select 
                                   value={selectedTarget}
                                   onChange={(e) => setSelectedTarget(e.target.value)}
-                                  className="bg-[#121622] border border-border-custom rounded px-2 py-1 text-foreground"
+                                  className="bg-[#121622] border border-white/10 rounded px-2.5 py-1 text-white outline-none cursor-pointer"
                                 >
-                                  {dataset.columns.map(col => (
+                                  {activeDataset.columns.map(col => (
                                     <option key={col} value={col}>{col}</option>
                                   ))}
                                 </select>
                               </div>
 
                               {/* Data Preview Table */}
-                              <div className="overflow-x-auto border border-border-custom/50 rounded-lg">
+                              <div className="overflow-x-auto border border-white/5 rounded-lg mt-4">
                                 <table className="w-full text-left text-xs border-collapse">
                                   <thead>
-                                    <tr className="bg-white/2 border-b border-border-custom text-text-muted font-semibold">
-                                      {dataset.columns.slice(0, 6).map(col => (
-                                        <th key={col} className="p-2">{col}</th>
+                                    <tr className="bg-white/2 border-b border-white/5 text-slate-400 font-semibold">
+                                      {activeDataset.columns.slice(0, 6).map(col => (
+                                        <th key={col} className="p-2.5">{col}</th>
                                       ))}
                                     </tr>
                                   </thead>
                                   <tbody>
-                                    {csvPreviewRows.map((row, idx) => (
-                                      <tr key={idx} className="border-b border-border-custom/30 last:border-b-0">
-                                        {dataset.columns.slice(0, 6).map(col => (
-                                          <td key={col} className="p-2 text-text-muted max-w-[120px] truncate">{row[col]}</td>
+                                    {activeDataset.preview?.map((row, idx) => (
+                                      <tr key={idx} className="border-b border-white/5 last:border-b-0 hover:bg-white/1">
+                                        {activeDataset.columns.slice(0, 6).map(col => (
+                                          <td key={col} className="p-2.5 text-slate-400 max-w-[120px] truncate">{row[col]}</td>
                                         ))}
                                       </tr>
                                     ))}
@@ -994,10 +1367,10 @@ export default function App() {
                             </div>
 
                             <button 
-                              onClick={runPipelineSimulation}
-                              className="w-full bg-gradient-to-r from-primary to-[#8000df] text-white py-3.5 rounded-xl font-bold hover:scale-101 shadow-lg shadow-primary-glow btn-glow flex items-center justify-center gap-2 cursor-pointer"
+                              onClick={executeRetrain}
+                              className="w-full bg-gradient-to-r from-[#00e5ff] to-[#ee9b00] text-black py-3.5 rounded-xl font-bold hover:scale-101 shadow-lg btn-glow flex items-center justify-center gap-2 cursor-pointer font-display"
                             >
-                              Execute Retraining Pipeline <Play className="w-3.5 h-3.5 fill-white" />
+                              Execute AWS MLOps Training Pipeline <Play className="w-3.5 h-3.5 fill-black" />
                             </button>
                           </div>
                         )}
@@ -1006,111 +1379,403 @@ export default function App() {
                   )}
 
                   {/* TAB: DASHBOARD OVERVIEW */}
-                  {activeTab === "overview" && dataset && (
+                  {activeTab === "overview" && activeDataset && (
                     <div className="flex flex-col gap-6 animate-fadeIn">
-                      {/* Top Stats Cards */}
+                      {/* Top Metrics Grid */}
                       <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                         {[
-                          { label: "Active Dataset", val: dataset.name, desc: `${dataset.rows} rows | ${dataset.columns.length} columns`, color: "text-primary text-xl truncate" },
-                          { label: "Trained Models", val: models.length > 0 ? models.length : "1", desc: "Version v1 registered", color: "text-accent text-4xl" },
-                          { label: "Pipeline Success %", val: "100%", desc: "Latest execution passed", color: "text-success text-4xl" },
-                          { label: "Trained Model Accuracy", val: models[0]?.accuracy ? (models[0].accuracy * 100).toFixed(1) + "%" : "82.4%", desc: "ROC-AUC: 85.2%", color: "text-success text-4xl" }
+                          { label: "Active Project", val: selectedProject?.name || "N/A", desc: `Task: ${selectedProject?.taskType || "Classification"}`, color: "text-white text-xl truncate" },
+                          { label: "Active Dataset", val: activeDataset.name, desc: `${activeDataset.rows} rows | ${activeDataset.columns.length} columns`, color: "text-[#00e5ff] text-base truncate" },
+                          { label: "Active Deployments", val: deployments.length > 0 ? deployments[0].activeVersion : "None", desc: deployments.length > 0 ? "Serving real-time traffic" : "Endpoint inactive", color: deployments.length > 0 ? "text-green-400 text-4xl" : "text-slate-400 text-4xl" },
+                          { label: "Performance Accuracy", val: models[0]?.accuracy ? (models[0].accuracy * 100).toFixed(1) + "%" : "--", desc: models[0]?.auc ? `ROC-AUC: ${models[0].auc.toFixed(3)}` : "No model registered", color: "text-[#ee9b00] text-4xl" }
                         ].map((stat, idx) => (
-                          <div key={idx} className="glass-card rounded-2xl p-6 flex flex-col justify-between">
-                            <div className="text-xs font-semibold text-text-muted uppercase tracking-wider">{stat.label}</div>
+                          <div key={idx} className="glass-card rounded-2xl p-6 border border-white/5 flex flex-col justify-between">
+                            <div className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">{stat.label}</div>
                             <div className={`font-extrabold mt-3 font-display ${stat.color}`}>{stat.val}</div>
-                            <div className="text-xs text-text-muted mt-2">{stat.desc}</div>
+                            <div className="text-xs text-slate-400 mt-2">{stat.desc}</div>
                           </div>
                         ))}
                       </div>
 
-                      {/* Visual charts preview */}
+                      {/* Charts Grid */}
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                        <div className="glass-card rounded-2xl p-6 md:col-span-2">
+                        <div className="glass-card rounded-2xl p-6 md:col-span-2 border border-white/5">
                           <div className="flex justify-between items-center mb-4">
-                            <h3 className="font-display font-semibold text-lg">Inference Traffic Metrics</h3>
-                            <span className="text-xs text-success flex items-center gap-1.5"><Activity className="w-3.5 h-3.5 animate-pulse" /> Live</span>
+                            <h3 className="font-display font-semibold text-base text-white">Live Endpoint Latency Alarms</h3>
+                            <span className="text-xs text-green-400 flex items-center gap-1.5"><Activity className="w-3.5 h-3.5 animate-pulse" /> CloudWatch</span>
                           </div>
                           <div className="h-64">
-                            <ResponsiveContainer width="100%" height="100%">
-                              <AreaChart data={MONITORING_HISTORY}>
-                                <defs>
-                                  <linearGradient id="colorRequests" x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="5%" stopColor="var(--primary)" stopOpacity={0.3}/>
-                                    <stop offset="95%" stopColor="var(--primary)" stopOpacity={0}/>
-                                  </linearGradient>
-                                </defs>
-                                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
-                                <XAxis dataKey="time" stroke="var(--text-muted)" fontSize={11} />
-                                <YAxis stroke="var(--text-muted)" fontSize={11} />
-                                <Tooltip contentStyle={{ background: '#0d1017', borderColor: 'var(--border)' }} />
-                                <Area type="monotone" dataKey="requests" stroke="var(--primary)" fillOpacity={1} fill="url(#colorRequests)" name="Request rate" />
-                              </AreaChart>
-                            </ResponsiveContainer>
+                            {monitoringData.length > 0 ? (
+                              <ResponsiveContainer width="100%" height="100%">
+                                <AreaChart data={monitoringData}>
+                                  <defs>
+                                    <linearGradient id="colorLatency" x1="0" y1="0" x2="0" y2="1">
+                                      <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.3}/>
+                                      <stop offset="95%" stopColor="var(--accent)" stopOpacity={0}/>
+                                    </linearGradient>
+                                  </defs>
+                                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
+                                  <XAxis dataKey="time" stroke="var(--text-muted)" fontSize={11} />
+                                  <YAxis stroke="var(--text-muted)" fontSize={11} />
+                                  <Tooltip contentStyle={{ background: '#0d1017', borderColor: 'var(--border)' }} />
+                                  <Area type="monotone" dataKey="latency" stroke="var(--accent)" fillOpacity={1} fill="url(#colorLatency)" name="Latency (ms)" />
+                                </AreaChart>
+                              </ResponsiveContainer>
+                            ) : (
+                              <div className="text-center text-xs text-slate-500 mt-20">Awaiting telemetry logs...</div>
+                            )}
                           </div>
                         </div>
 
-                        {/* Alerts panel */}
-                        <div className="glass-card rounded-2xl p-6 flex flex-col justify-between">
+                        {/* Recent pipelines execution */}
+                        <div className="glass-card rounded-2xl p-6 border border-white/5 flex flex-col justify-between">
                           <div>
-                            <h3 className="font-display font-semibold text-lg mb-4 flex items-center gap-2 text-success">
-                              <CheckCircle2 className="w-5 h-5 text-success" /> Pipeline Health
+                            <h3 className="font-display font-semibold text-base text-white flex items-center gap-2 mb-4">
+                              <GitBranch className="w-4.5 h-4.5 text-[#00e5ff]" /> Pipeline Operations
                             </h3>
                             <div className="flex flex-col gap-3">
-                              <div className="p-3 bg-success/10 border border-success/20 rounded-xl flex items-start gap-3">
-                                <CheckCircle2 className="w-5 h-5 text-success mt-0.5" />
-                                <div>
-                                  <div className="font-bold text-xs text-foreground">All Stages Clear</div>
-                                  <div className="text-[11px] text-text-muted mt-1">Data checks, training parameter matrices, and serving are fully operational.</div>
+                              {pipelineRuns.slice(0, 2).map((run, rIdx) => (
+                                <div key={rIdx} className="p-3 bg-white/2 border border-white/5 rounded-xl text-xs">
+                                  <div className="flex items-center justify-between mb-1">
+                                    <span className="font-mono font-bold text-white">{run.id}</span>
+                                    <span className={`px-2 py-0.5 rounded text-[9px] font-semibold ${run.status === "Success" ? "bg-green-500/15 text-green-400" : run.status === "Running" ? "bg-yellow-500/15 text-yellow-400 animate-pulse" : "bg-red-500/15 text-red-400"}`}>{run.status}</span>
+                                  </div>
+                                  <div className="text-slate-500 text-[10px]">Dataset: {run.dataset}</div>
                                 </div>
-                              </div>
+                              ))}
+                              {pipelineRuns.length === 0 && (
+                                <div className="text-center text-xs text-slate-500 py-8">No runs completed.</div>
+                              )}
                             </div>
                           </div>
                           <button 
                             onClick={() => setActiveTab("pipeline")}
-                            className="w-full mt-4 bg-white/5 border border-border-custom hover:bg-white/10 text-xs py-2.5 rounded-xl transition cursor-pointer"
+                            className="w-full mt-4 bg-white/5 border border-white/10 hover:bg-white/10 text-xs py-2.5 rounded-xl transition cursor-pointer"
                           >
-                            Inspect Pipeline DAG
+                            Open Visual DAG
                           </button>
                         </div>
                       </div>
 
-                      {/* Recent Pipeline Runs Table */}
-                      <div className="glass-card rounded-2xl p-6">
-                        <h3 className="font-display font-semibold text-lg mb-4">Recent Pipeline Execution Runs</h3>
+                      {/* Models Table */}
+                      <div className="glass-card rounded-2xl p-6 border border-white/5">
+                        <h3 className="font-display font-semibold text-base text-white mb-4">Trained Models Version Index</h3>
                         <div className="overflow-x-auto">
-                          <table className="w-full text-left text-sm border-collapse">
+                          <table className="w-full text-left text-xs border-collapse">
                             <thead>
-                              <tr className="border-b border-border-custom text-text-muted text-xs font-semibold">
-                                  <th className="pb-3">Run ID</th>
-                                  <th className="pb-3">Dataset</th>
-                                  <th className="pb-3">Status</th>
-                                  <th className="pb-3">Accuracy</th>
-                                  <th className="pb-3">Started</th>
-                                  <th className="pb-3">Finished</th>
-                                  <th className="pb-3 text-right">Actions</th>
+                              <tr className="border-b border-white/5 text-slate-500 font-semibold">
+                                <th className="pb-3">Version</th>
+                                <th className="pb-3">Accuracy</th>
+                                <th className="pb-3">F1 Score</th>
+                                <th className="pb-3">ROC-AUC</th>
+                                <th className="pb-3">Created</th>
+                                <th className="pb-3">Dataset</th>
+                                <th className="pb-3 text-right">Status</th>
                               </tr>
                             </thead>
                             <tbody>
-                              {(pipelineRuns.length > 0 ? pipelineRuns : INITIAL_RUNS_PLACEHOLDER).map((run, idx) => (
-                                <tr key={idx} className="border-b border-border-custom/50 hover:bg-white/1 transition-all">
-                                  <td className="py-3 font-semibold text-primary">{run.id}</td>
-                                  <td className="py-3 text-text-muted">{run.dataset}</td>
-                                  <td className="py-3">
-                                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${run.status === "Success" ? "bg-success/15 text-success" : run.status === "Failed" ? "bg-error/15 text-error" : "bg-warning/15 text-warning"}`}>
-                                      {run.status}
+                              {models.map((model, idx) => (
+                                <tr key={idx} className="border-b border-white/5 last:border-b-0 hover:bg-white/1 transition-all">
+                                  <td className="py-3 font-semibold text-[#00e5ff]">{model.version}</td>
+                                  <td className="py-3 font-medium text-white">{(model.accuracy * 100).toFixed(1)}%</td>
+                                  <td className="py-3 text-slate-400">{(model.f1 * 100).toFixed(1)}%</td>
+                                  <td className="py-3 text-slate-400">{model.auc.toFixed(3)}</td>
+                                  <td className="py-3 text-slate-500">{new Date(model.created).toLocaleDateString()}</td>
+                                  <td className="py-3 text-slate-500 truncate max-w-[120px]">{model.dataset}</td>
+                                  <td className="py-3 text-right">
+                                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${model.deploymentStatus === "Approved" ? "bg-green-500/10 text-green-400 border border-green-500/20" : "bg-white/5 text-slate-500"}`}>
+                                      {model.deploymentStatus}
                                     </span>
                                   </td>
-                                  <td className="py-3 font-semibold">{run.accuracy > 0 ? (run.accuracy * 100).toFixed(1) + "%" : "--"}</td>
-                                  <td className="py-3 text-text-muted text-xs">{run.started}</td>
-                                  <td className="py-3 text-text-muted text-xs">{run.finished}</td>
-                                  <td className="py-3 text-right font-bold">
-                                    <button 
-                                      onClick={() => { setActiveTab("pipeline"); }}
-                                      className="text-xs text-primary hover:underline cursor-pointer"
-                                    >
-                                      View DAG
-                                    </button>
+                                </tr>
+                              ))}
+                              {models.length === 0 && (
+                                <tr>
+                                  <td colSpan={7} className="text-center text-slate-500 py-6">No model packages registered.</td>
+                                </tr>
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB: VISUAL PIPELINE */}
+                  {activeTab === "pipeline" && activeDataset && (
+                    <div className="flex flex-col gap-6">
+                      {currentDeployStep && (
+                        <div className="p-4 bg-primary/10 border border-primary/20 rounded-xl flex items-center gap-3 animate-pulse">
+                          <Loader2 className="w-5 h-5 text-primary animate-spin" />
+                          <span className="text-xs font-semibold text-foreground">{currentDeployStep}</span>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        {/* Visual DAG Nodes Panel */}
+                        <div className="glass-card rounded-2xl p-6 md:col-span-2 flex flex-col justify-between min-h-[500px] border border-white/5">
+                          <div>
+                            <div className="flex justify-between items-center mb-6">
+                              <h3 className="font-display font-semibold text-lg text-white">Visual Pipeline Execution DAG</h3>
+                              <span className="text-xs text-slate-500">Event: S3 Ingest Triggered</span>
+                            </div>
+                            
+                            <div className="flex flex-col gap-8 items-center py-4 relative">
+                              <div className="absolute top-4 bottom-4 w-0.5 bg-white/5 z-0"></div>
+                              
+                              {[
+                                `1. S3 Ingest (${activeDataset.name})`,
+                                "2. Lambda validate_data",
+                                "3. SageMaker Preprocessing",
+                                "4. SageMaker XGBoost Training",
+                                "5. SageMaker Evaluation",
+                                "6. Accuracy Condition Check",
+                                "7. SageMaker Model Registry",
+                                "8. Endpoint Config Deploy",
+                                "9. CloudWatch Monitoring"
+                              ].map((node, idx) => (
+                                <div 
+                                  key={idx}
+                                  className={`w-72 rounded-xl py-3 px-4 border text-center z-10 font-semibold text-xs transition-all duration-500 ${nodeStates[idx] === "completed" ? "bg-green-500/10 border-green-500/30 text-green-400 shadow-lg" : nodeStates[idx] === "running" ? "bg-yellow-500/10 border-yellow-500/40 text-yellow-400 shadow-lg run-glow" : "bg-[#121622] border-white/5 text-slate-500"}`}
+                                >
+                                  <div className="flex items-center justify-between">
+                                    <span>{node}</span>
+                                    {nodeStates[idx] === "completed" && <CheckCircle2 className="w-4 h-4 text-green-400" />}
+                                    {nodeStates[idx] === "running" && <Loader2 className="w-4 h-4 text-yellow-400 animate-spin" />}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          {showApprovalBox && models.length > 0 && (
+                            <motion.div 
+                              initial={{ opacity: 0, scale: 0.95 }}
+                              animate={{ opacity: 1, scale: 1 }}
+                              className="mt-6 p-4 bg-yellow-500/10 border border-yellow-500/20 rounded-xl flex items-center justify-between"
+                            >
+                              <div>
+                                <div className="font-bold text-sm text-white">Retrained Model Awaiting Approval</div>
+                                <div className="text-xs text-slate-400 mt-1">Accuracy score ({models[0].accuracy * 100}%) meets baseline criteria.</div>
+                              </div>
+                              <button 
+                                onClick={() => approveAndDeploy(models[0].id)}
+                                className="px-5 py-2.5 bg-green-500 text-black font-bold rounded-lg text-xs hover:scale-102 transition cursor-pointer"
+                              >
+                                Approve & Deploy Endpoint
+                              </button>
+                            </motion.div>
+                          )}
+                        </div>
+
+                        {/* Logs Panel */}
+                        <div className="glass-card rounded-2xl p-6 flex flex-col h-[500px] border border-white/5">
+                          <h3 className="font-display font-semibold text-base text-white mb-3">Live Service Logs</h3>
+                          <div className="flex-grow bg-[#090b10] border border-white/5 rounded-xl p-4 font-mono text-[10px] text-accent overflow-y-auto flex flex-col gap-2 leading-normal">
+                            {logs.map((log, idx) => (
+                              <div key={idx} className="flex gap-2">
+                                <span className="text-slate-500">{new Date(log.timestamp).toLocaleTimeString()}</span>
+                                <span className="text-[#00e5ff]">{log.text}</span>
+                              </div>
+                            ))}
+                            {logs.length === 0 && (
+                              <div className="text-center text-slate-500 mt-20">Awaiting execution logs...</div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB: MODELS REGISTRY */}
+                  {activeTab === "models" && activeDataset && (
+                    <div className="flex flex-col gap-6">
+                      <div className="flex justify-between items-center">
+                        <h3 className="font-display font-semibold text-xl text-white">Model Registry Package Group</h3>
+                        <button 
+                          onClick={() => setActiveTab("compare")}
+                          className="px-4 py-2 border border-white/10 bg-white/5 rounded-lg text-xs font-semibold hover:bg-white/10 transition cursor-pointer"
+                        >
+                          Compare Models Side-by-Side
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        {models.map((model, idx) => (
+                          <div key={idx} className={`glass-card rounded-2xl p-6 border relative border-white/5 ${model.deploymentStatus === "Approved" ? "border-green-500/30" : ""}`}>
+                            {model.deploymentStatus === "Approved" && (
+                              <span className="absolute top-4 right-4 bg-green-500/10 text-green-400 border border-green-500/30 text-[9px] font-bold px-2 py-0.5 rounded-full">ACTIVE ENDPOINT</span>
+                            )}
+                            <h4 className="font-display font-bold text-lg text-white">{model.name}</h4>
+                            <div className="text-xs text-slate-500 mt-1">Version: {model.version} | Registered {new Date(model.created).toLocaleString()}</div>
+                            
+                            <div className="grid grid-cols-5 gap-2 my-5 text-center">
+                              {[
+                                { name: "Accuracy", val: (model.accuracy * 100).toFixed(1) + "%" },
+                                { name: "Precision", val: (model.precision * 100).toFixed(1) + "%" },
+                                { name: "Recall", val: (model.recall * 100).toFixed(1) + "%" },
+                                { name: "F1 Score", val: (model.f1 * 100).toFixed(1) + "%" },
+                                { name: "ROC-AUC", val: model.auc.toFixed(3) }
+                              ].map((metric, mIdx) => (
+                                <div key={mIdx} className="bg-white/2 border border-white/5 rounded-lg p-2">
+                                  <div className="text-[9px] font-semibold text-slate-500 uppercase">{metric.name}</div>
+                                  <div className="text-sm font-bold mt-1 text-white">{metric.val}</div>
+                                </div>
+                              ))}
+                            </div>
+
+                            <div className="flex gap-3 justify-end border-t border-white/5 pt-4">
+                              <button className="px-3.5 py-1.5 bg-white/5 border border-white/10 hover:bg-white/10 rounded-lg text-xs font-semibold transition cursor-pointer">Download weights</button>
+                              {model.deploymentStatus !== "Approved" && (
+                                <button 
+                                  onClick={() => approveAndDeploy(model.id)}
+                                  className="px-3.5 py-1.5 bg-[#00e5ff] text-black rounded-lg text-xs font-bold shadow-lg hover:scale-102 transition cursor-pointer font-display"
+                                >
+                                  Deploy serving
+                                </button>
+                              )}
+                              <button 
+                                onClick={() => deleteModel(model.id)}
+                                className="px-3.5 py-1.5 bg-white/5 border border-white/10 hover:text-red-400 hover:bg-red-500/10 hover:border-red-500/20 rounded-lg text-xs font-semibold transition cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB: COMPARE MODELS */}
+                  {activeTab === "compare" && activeDataset && (
+                    <div className="flex flex-col gap-6">
+                      <div className="flex items-center gap-3">
+                        <button onClick={() => setActiveTab("models")} className="text-slate-400 hover:text-white cursor-pointer"><ArrowLeft className="w-5 h-5" /></button>
+                        <h3 className="font-display font-semibold text-xl text-white font-display">Model Performance Comparison</h3>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <div className="glass-card rounded-2xl p-6 md:col-span-2 border border-white/5">
+                          <h4 className="font-display font-semibold text-base mb-4 text-white">Metrics comparison (%)</h4>
+                          <div className="h-64">
+                            <ResponsiveContainer width="100%" height="100%">
+                              <BarChart data={[
+                                { name: "Accuracy", v1: 75.0, v2: 82.5 },
+                                { name: "Precision", v1: 74.0, v2: 81.8 },
+                                { name: "Recall", v1: 73.5, v2: 80.4 },
+                                { name: "F1 Score", v1: 73.7, v2: 81.2 }
+                              ]}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
+                                <XAxis dataKey="name" stroke="var(--text-muted)" fontSize={11} />
+                                <YAxis stroke="var(--text-muted)" fontSize={11} />
+                                <Tooltip contentStyle={{ background: '#0d1017', borderColor: 'var(--border)' }} />
+                                <Legend />
+                                <Bar dataKey="v1" fill="rgba(108, 99, 255, 0.4)" name="v1 Baseline" />
+                                <Bar dataKey="v2" fill="var(--primary)" name="v2 Approved Target" />
+                              </BarChart>
+                            </ResponsiveContainer>
+                          </div>
+                        </div>
+
+                        <div className="glass-card rounded-2xl p-6 border border-white/5 flex flex-col justify-between text-center relative overflow-hidden">
+                          <div className="absolute -top-16 -right-16 w-32 h-32 bg-green-500/10 rounded-full blur-2xl"></div>
+                          <div>
+                            <span className="bg-green-500/10 text-green-400 border border-green-500/20 text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider">WINNER SELECTED</span>
+                            <h4 className="font-display font-bold text-xl text-green-400 mt-4">{selectedProject?.name.replace(" ", "") || "xgboost"}-v2</h4>
+                            <p className="text-xs text-slate-400 mt-2 leading-relaxed">
+                              This version showed improvements across all performance parameters. Target weights shifted to this package group.
+                            </p>
+                          </div>
+
+                          <div className="bg-white/2 border border-white/5 rounded-xl p-4 my-4 flex items-center justify-between text-left">
+                            <div>
+                              <div className="text-[10px] text-slate-500 uppercase">Comparison Outcome</div>
+                              <div className="text-xs font-bold text-white mt-0.5">Approved for Endpoint Auto-Swap</div>
+                            </div>
+                            <CheckCircle2 className="w-5 h-5 text-green-400" />
+                          </div>
+
+                          <button 
+                            onClick={() => {
+                              if (models.length > 0) approveAndDeploy(models[0].id);
+                            }}
+                            className="w-full bg-green-500 text-black font-bold py-2.5 rounded-xl text-xs hover:scale-102 transition cursor-pointer font-display"
+                          >
+                            Push Winner to Endpoint
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB: DEPLOYMENTS */}
+                  {activeTab === "deployments" && activeDataset && (
+                    <div className="flex flex-col gap-6">
+                      <div className="glass-card rounded-2xl p-6 border border-white/5">
+                        <h3 className="font-display font-semibold text-lg text-white mb-4">Production Model Hosting Endpoint</h3>
+                        
+                        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-white/5 pb-5">
+                          <div className="flex flex-col">
+                            <span className="text-xs text-slate-500">Real-time inference endpoint URL</span>
+                            <span className="text-xs font-mono text-[#00e5ff] mt-1 select-all">{deployments[0]?.endpointUrl || "https://api.sageflow.io/v1/endpoints/inactive"}</span>
+                          </div>
+                          <div className="flex gap-3">
+                            <button className="px-4 py-2 border border-white/10 bg-white/5 rounded-lg text-xs font-semibold hover:bg-white/10 transition cursor-pointer">Configure Autoscaling</button>
+                            <button className="px-4 py-2 bg-red-500/10 border border-red-500/20 text-red-400 rounded-lg text-xs font-bold hover:scale-102 transition cursor-pointer">Teardown Endpoint</button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-6">
+                          <div className="bg-[#121622] border border-white/5 rounded-xl p-4">
+                            <div className="text-xs text-slate-500">Target Model</div>
+                            <div className="text-base font-bold text-[#00e5ff] mt-1">{deployments[0]?.activeModel || "None"}</div>
+                          </div>
+                          <div className="bg-[#121622] border border-white/5 rounded-xl p-4">
+                            <div className="text-xs text-slate-500">Compute Instance type</div>
+                            <div className="text-base font-bold text-white mt-1">ml.t2.medium</div>
+                          </div>
+                          <div className="bg-[#121622] border border-white/5 rounded-xl p-4">
+                            <div className="text-xs text-slate-500">Autoscaling status</div>
+                            <div className="text-base font-bold text-green-400 mt-1">Active (1 - 3 instances)</div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Version history */}
+                      <div className="glass-card rounded-2xl p-6 border border-white/5">
+                        <h3 className="font-display font-semibold text-lg text-white mb-4">Endpoint Deployment Version History</h3>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-sm border-collapse">
+                            <thead>
+                              <tr className="border-b border-white/5 text-slate-500 text-xs font-semibold">
+                                <th className="pb-3">Version</th>
+                                <th className="pb-3">Model Package</th>
+                                <th className="pb-3">Deployment Status</th>
+                                <th className="pb-3">Traffic Weight</th>
+                                <th className="pb-3">Deployed Date</th>
+                                <th className="pb-3 text-right">Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {models.map((model, idx) => (
+                                <tr key={idx} className="border-b border-white/5 last:border-b-0 hover:bg-white/1 text-xs">
+                                  <td className="py-3 font-semibold text-white">{model.version}</td>
+                                  <td className="py-3 font-mono text-slate-400">{model.name}-pkg</td>
+                                  <td className="py-3">
+                                    <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${model.deploymentStatus === "Approved" ? "bg-green-500/10 text-green-400" : "bg-white/5 text-slate-500"}`}>{model.deploymentStatus}</span>
+                                  </td>
+                                  <td className="py-3 font-bold text-white">{model.deploymentStatus === "Approved" ? "100%" : "0%"}</td>
+                                  <td className="py-3 text-slate-500">{new Date(model.created).toLocaleDateString()}</td>
+                                  <td className="py-3 text-right">
+                                    {model.deploymentStatus !== "Approved" && (
+                                      <button 
+                                        onClick={() => rollbackDeployment(model.version)}
+                                        className="text-xs text-[#00e5ff] hover:underline cursor-pointer"
+                                      >
+                                        Rollback
+                                      </button>
+                                    )}
                                   </td>
                                 </tr>
                               ))}
@@ -1121,306 +1786,79 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* TAB: VISUAL PIPELINE */}
-                  {activeTab === "pipeline" && dataset && (
+                  {/* TAB: SEARCHABLE LOGS */}
+                  {activeTab === "logs" && activeDataset && (
                     <div className="flex flex-col gap-6">
-                      {/* Deployment Step Loader */}
-                      {currentDeployStep && (
-                        <div className="p-4 bg-primary/10 border border-primary/20 rounded-xl flex items-center gap-3 animate-pulse">
-                          <Loader2 className="w-5 h-5 text-primary animate-spin" />
-                          <span className="text-xs font-semibold text-foreground">{currentDeployStep}</span>
-                        </div>
-                      )}
-
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                        {/* Visual DAG Nodes Panel */}
-                        <div className="glass-card rounded-2xl p-6 md:col-span-2 flex flex-col justify-between min-h-[500px]">
-                          <div>
-                            <div className="flex justify-between items-center mb-6">
-                              <h3 className="font-display font-semibold text-lg">Visual Pipeline Execution DAG</h3>
-                              <span className="text-xs text-text-muted">Event: S3 ObjectCreated</span>
-                            </div>
-                            
-                            {/* Node Flow Map */}
-                            <div className="flex flex-col gap-8 items-center py-4 relative">
-                              <div className="absolute top-4 bottom-4 w-0.5 bg-border-custom z-0"></div>
-                              
-                              {[
-                                `1. S3 Ingestion (${dataset.name})`,
-                                "2. Lambda validate_data",
-                                "3. SageMaker Preprocessing",
-                                "4. SageMaker Training (XGBoost)",
-                                "5. SageMaker Evaluation",
-                                "6. Metrics Condition Check",
-                                "7. SageMaker Model Registry",
-                                "8. Endpoint Serving Deploy",
-                                "9. CloudWatch & Monitor"
-                              ].map((node, idx) => (
-                                <div 
-                                  key={idx}
-                                  className={`w-72 rounded-xl py-3 px-4 border text-center z-10 font-semibold text-xs transition-all duration-500 ${nodeStates[idx] === "completed" ? "bg-success/10 border-success/30 text-success shadow-lg" : nodeStates[idx] === "running" ? "bg-warning/10 border-warning/40 text-warning shadow-lg run-glow" : "bg-[#121622] border-border-custom text-text-muted"}`}
-                                >
-                                  <div className="flex items-center justify-between">
-                                    <span>{node}</span>
-                                    {nodeStates[idx] === "completed" && <CheckCircle2 className="w-4 h-4 text-success" />}
-                                    {nodeStates[idx] === "running" && <Loader2 className="w-4 h-4 text-warning animate-spin" />}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-
-                          {/* Manual Approval Trigger Box */}
-                          {showApprovalBox && (
-                            <motion.div 
-                              initial={{ opacity: 0, scale: 0.95 }}
-                              animate={{ opacity: 1, scale: 1 }}
-                              className="mt-6 p-4 bg-warning/10 border border-warning/30 rounded-xl flex items-center justify-between"
-                            >
-                              <div>
-                                <div className="font-bold text-sm text-foreground">Retrained Model Awaiting Approval</div>
-                                <div className="text-xs text-text-muted mt-1">Model outperformed production (ROC-AUC 0.852 &gt; 0.70).</div>
-                              </div>
-                              <button 
-                                onClick={approveAndDeployModel}
-                                className="px-5 py-2 bg-success text-black font-bold rounded-lg text-xs hover:scale-102 active:scale-98 transition shadow-lg shadow-success/20 cursor-pointer animate-pulse"
-                              >
-                                Approve & Deploy Endpoint
-                              </button>
-                            </motion.div>
-                          )}
-                        </div>
-
-                        {/* Logs Panel */}
-                        <div className="glass-card rounded-2xl p-6 flex flex-col h-[500px]">
-                          <h3 className="font-display font-semibold text-lg mb-3">Pipeline execution Logs</h3>
-                          <div className="flex-grow bg-[#090b10] border border-border-custom rounded-xl p-4 font-mono text-[10px] text-accent overflow-y-auto flex flex-col gap-2 leading-normal select-text">
-                            {logs.length === 0 ? (
-                              <div className="text-text-muted text-center mt-20">Awaiting execution trigger...</div>
-                            ) : (
-                              logs.map((log, idx) => <div key={idx}>{log}</div>)
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* TAB: MODELS */}
-                  {activeTab === "models" && dataset && (
-                    <div className="flex flex-col gap-6">
-                      <div className="flex justify-between items-center">
-                        <h3 className="font-display font-semibold text-xl">Model Registry Package Group</h3>
-                        <button 
-                          onClick={() => setActiveTab("compare")}
-                          className="px-4 py-2 border border-border-custom bg-white/5 rounded-lg text-xs font-semibold hover:bg-white/10 transition cursor-pointer"
-                        >
-                          Compare Models Side-by-Side
-                        </button>
-                      </div>
-                      
-                      {/* Model Cards Grid */}
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        {(models.length > 0 ? models : [
-                          { 
-                            name: `${dataset.name.replace(".csv", "")}-classifier`, 
-                            version: "v1", 
-                            accuracy: 0.824, 
-                            precision: 0.810, 
-                            recall: 0.795, 
-                            f1: 0.802, 
-                            auc: 0.852, 
-                            date: "Just now", 
-                            status: "Approved" 
-                          }
-                        ]).map((model, idx) => (
-                          <div key={idx} className={`glass-card rounded-2xl p-6 relative ${model.status === "Approved" ? "border-success/30 shadow-lg shadow-success/5" : ""}`}>
-                            {model.status === "Approved" && (
-                              <span className="absolute top-4 right-4 bg-success/15 text-success border border-success/30 text-[10px] font-bold px-2 py-0.5 rounded-full">PRODUCTION</span>
-                            )}
-                            <h4 className="font-display font-bold text-lg text-primary">{model.name}</h4>
-                            <div className="text-xs text-text-muted mt-1">Version: {model.version} | Registered {model.date}</div>
-                            
-                            <div className="grid grid-cols-5 gap-2 my-5 text-center">
-                              {[
-                                { name: "Accuracy", val: (model.accuracy * 100).toFixed(1) + "%" },
-                                { name: "Precision", val: (model.precision * 100).toFixed(1) + "%" },
-                                { name: "Recall", val: (model.recall * 100).toFixed(1) + "%" },
-                                { name: "F1 Score", val: (model.f1 * 100).toFixed(1) + "%" },
-                                { name: "ROC-AUC", val: model.auc.toFixed(3) }
-                              ].map((metric, mIdx) => (
-                                <div key={mIdx} className="bg-white/2 border border-border-custom/50 rounded-lg p-2">
-                                  <div className="text-[9px] font-semibold text-text-muted uppercase">{metric.name}</div>
-                                  <div className="text-sm font-bold mt-1 text-foreground">{metric.val}</div>
-                                </div>
-                              ))}
-                            </div>
-
-                            <div className="flex gap-3 justify-end border-t border-border-custom/50 pt-4">
-                              <button className="px-3.5 py-1.5 bg-white/5 border border-border-custom hover:bg-white/10 rounded-lg text-xs font-semibold transition cursor-pointer">Download Artifact</button>
-                              <button className="px-3.5 py-1.5 bg-primary text-white rounded-lg text-xs font-bold shadow-lg hover:scale-102 transition cursor-pointer">Deploy Endpoint</button>
-                              <button className="px-3.5 py-1.5 bg-white/5 border border-border-custom hover:text-error hover:bg-error/10 hover:border-error/20 rounded-lg text-xs font-semibold transition cursor-pointer">Delete</button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* TAB: COMPARE MODELS */}
-                  {activeTab === "compare" && dataset && (
-                    <div className="flex flex-col gap-6">
-                      <div className="flex items-center gap-3">
-                        <button onClick={() => setActiveTab("models")} className="text-text-muted hover:text-foreground cursor-pointer"><ArrowLeft className="w-5 h-5" /></button>
-                        <h3 className="font-display font-semibold text-xl">Model Performance Comparison</h3>
-                      </div>
-
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                        {/* Comparison Chart */}
-                        <div className="glass-card rounded-2xl p-6 md:col-span-2">
-                          <h4 className="font-display font-semibold text-base mb-4">Metrics comparison (%)</h4>
-                          <div className="h-64">
-                            <ResponsiveContainer width="100%" height="100%">
-                              <BarChart data={[
-                                { name: "Accuracy", current: 82.4, baseline: 75.0 },
-                                { name: "Precision", current: 81.0, baseline: 73.5 },
-                                { name: "Recall", current: 79.5, baseline: 74.0 },
-                                { name: "F1 Score", current: 80.2, baseline: 73.7 }
-                              ]}>
-                                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
-                                <XAxis dataKey="name" stroke="var(--text-muted)" fontSize={11} />
-                                <YAxis stroke="var(--text-muted)" fontSize={11} />
-                                <Tooltip contentStyle={{ background: '#0d1017', borderColor: 'var(--border)' }} />
-                                <Legend />
-                                <Bar dataKey="baseline" fill="rgba(108, 99, 255, 0.4)" name="Baseline model" />
-                                <Bar dataKey="current" fill="var(--primary)" name="Retrained Model" />
-                              </BarChart>
-                            </ResponsiveContainer>
-                          </div>
-                        </div>
-
-                        {/* Winner Glow panel */}
-                        <div className="glass-card rounded-2xl p-6 border-success/30 shadow-lg shadow-success/5 flex flex-col justify-between text-center relative overflow-hidden">
-                          <div className="absolute -top-16 -right-16 w-32 h-32 bg-success/10 rounded-full blur-2xl"></div>
-                          <div>
-                            <span className="bg-success/15 text-success border border-success/30 text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider">WINNER SELECTED</span>
-                            <h4 className="font-display font-bold text-xl text-success mt-4">{dataset.name.replace(".csv", "")}-classifier-v1</h4>
-                            <p className="text-xs text-text-muted mt-2 leading-relaxed">
-                              This version showed improvements across all performance parameters. Registered model will now serve as target.
-                            </p>
-                          </div>
-
-                          <div className="bg-white/2 border border-border-custom/50 rounded-xl p-4 my-4 flex items-center justify-between text-left">
-                            <div>
-                              <div className="text-[10px] text-text-muted uppercase">Comparison Outcome</div>
-                              <div className="text-sm font-bold text-foreground mt-0.5">Approved for Deploy</div>
-                            </div>
-                            <CheckCircle2 className="w-6 h-6 text-success" />
-                          </div>
-
-                          <button 
-                            onClick={approveAndDeployModel}
-                            className="w-full bg-success text-black font-bold py-2.5 rounded-xl text-xs hover:scale-102 transition cursor-pointer"
-                          >
-                            Push Winner to Endpoint
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* TAB: DEPLOYMENTS */}
-                  {activeTab === "deployments" && dataset && (
-                    <div className="flex flex-col gap-6">
-                      <div className="glass-card rounded-2xl p-6">
-                        <h3 className="font-display font-semibold text-lg mb-4">Production Model Hosting Endpoint</h3>
+                      <div className="glass-card rounded-2xl p-6 border border-white/5">
+                        <h3 className="font-display font-semibold text-lg text-white mb-4">Centralized Service Logs Auditor</h3>
                         
-                        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-border-custom/50 pb-5">
-                          <div className="flex flex-col">
-                            <span className="text-xs text-text-muted">Real-time inference endpoint URL</span>
-                            <span className="text-sm font-mono text-accent mt-1 select-all">https://api.sageflow.io/v1/endpoints/{dataset.name.replace(".csv", "")}-endpoint</span>
-                          </div>
-                          <div className="flex gap-3">
-                            <button className="px-4 py-2 border border-border-custom bg-white/5 rounded-lg text-xs font-semibold hover:bg-white/10 transition cursor-pointer">Configure Autoscaling</button>
-                            <button className="px-4 py-2 bg-error text-white rounded-lg text-xs font-bold hover:scale-102 transition cursor-pointer">Teardown Endpoint</button>
+                        <div className="flex flex-wrap gap-4 mb-4 items-center">
+                          <select 
+                            value={logsService}
+                            onChange={(e) => setLogsService(e.target.value)}
+                            className="bg-[#0e1422] border border-white/10 rounded-lg p-2 text-xs text-white outline-none"
+                          >
+                            <option value="">All Services</option>
+                            <option value="Pipeline">Pipeline Orchestrator</option>
+                            <option value="Validation">Lambda Validation</option>
+                            <option value="Training">Training Jobs</option>
+                            <option value="Deployment">Endpoint Deployments</option>
+                          </select>
+
+                          <div className="flex items-center gap-2 bg-[#0e1422] border border-white/10 rounded-lg px-3 py-2 flex-grow max-w-md">
+                            <Search className="w-4 h-4 text-slate-500" />
+                            <input 
+                              type="text" 
+                              placeholder="Search log strings..."
+                              value={logsQuery}
+                              onChange={(e) => setLogsQuery(e.target.value)}
+                              className="bg-transparent border-none outline-none text-xs text-white w-full"
+                            />
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-6">
-                          <div className="bg-[#121622] border border-border-custom rounded-xl p-4">
-                            <div className="text-xs text-text-muted">Target Model</div>
-                            <div className="text-base font-bold text-primary mt-1">{dataset.name.replace(".csv", "")}-classifier-v1</div>
-                          </div>
-                          <div className="bg-[#121622] border border-border-custom rounded-xl p-4">
-                            <div className="text-xs text-text-muted">Compute Instance type</div>
-                            <div className="text-base font-bold text-foreground mt-1">ml.t2.medium</div>
-                          </div>
-                          <div className="bg-[#121622] border border-border-custom rounded-xl p-4">
-                            <div className="text-xs text-text-muted">Autoscaling status</div>
-                            <div className="text-base font-bold text-success mt-1">Active (1 - 3 instances)</div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Previous deployments history */}
-                      <div className="glass-card rounded-2xl p-6">
-                        <h3 className="font-display font-semibold text-lg mb-4">Endpoint Deployment Version History</h3>
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-left text-sm border-collapse">
-                            <thead>
-                              <tr className="border-b border-border-custom text-text-muted text-xs font-semibold">
-                                <th className="pb-3">Version</th>
-                                <th className="pb-3">Model Package</th>
-                                <th className="pb-3">Deployment Status</th>
-                                <th className="pb-3">Traffic Weight</th>
-                                <th className="pb-3">Deployed Date</th>
-                                <th className="pb-3 text-right">Actions</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              <tr className="border-b border-border-custom/30">
-                                <td className="py-3 font-semibold">v1</td>
-                                <td className="py-3 font-mono text-xs">{dataset.name.replace(".csv", "")}-classifier-v1-pkg</td>
-                                <td className="py-3 text-success font-semibold flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-success"></span> Active</td>
-                                <td className="py-3 font-bold">100%</td>
-                                <td className="py-3 text-text-muted text-xs">Just now</td>
-                                <td className="py-3 text-right text-text-muted text-xs">--</td>
-                              </tr>
-                            </tbody>
-                          </table>
+                        <div className="bg-[#090b10] border border-white/5 rounded-xl p-4 font-mono text-[10px] text-accent min-h-[350px] max-h-[500px] overflow-y-auto flex flex-col gap-2">
+                          {logs.map((log, idx) => (
+                            <div key={idx} className="flex gap-2">
+                              <span className="text-slate-500">[{new Date(log.timestamp).toLocaleTimeString()}]</span>
+                              <span className="text-white">[{log.service}]</span>
+                              <span className="text-[#00e5ff]">{log.text}</span>
+                            </div>
+                          ))}
+                          {logs.length === 0 && (
+                            <div className="text-center text-slate-500 py-20">No matching logs found.</div>
+                          )}
                         </div>
                       </div>
                     </div>
                   )}
 
                   {/* TAB: API EXPLORER */}
-                  {activeTab === "api" && dataset && (
+                  {activeTab === "api" && activeDataset && (
                     <div className="flex flex-col gap-6">
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        {/* Live Test Playground */}
-                        <div className="glass-card rounded-2xl p-6 flex flex-col justify-between">
+                        <div className="glass-card rounded-2xl p-6 flex flex-col justify-between border border-white/5">
                           <div>
-                            <h3 className="font-display font-semibold text-lg mb-2">Live API Testing Playground</h3>
-                            <p className="text-xs text-text-muted mb-4">Send simulated JSON payloads to test prediction output values against the active endpoint.</p>
+                            <h3 className="font-display font-semibold text-lg text-white mb-2 font-display">Live API Testing Playground</h3>
+                            <p className="text-xs text-slate-400 mb-4">Test prediction inputs dynamically generated from the active CSV dataset columns.</p>
 
                             <div className="flex flex-col gap-3">
                               <div className="flex flex-col gap-1">
-                                <label className="text-xs font-semibold text-text-muted">API key Header</label>
+                                <label className="text-xs font-semibold text-slate-400">X-API-Key</label>
                                 <input 
                                   type="text" 
                                   value={apiKey} 
                                   onChange={(e) => setApiKey(e.target.value)} 
-                                  className="w-full bg-[#121622] border border-border-custom rounded-lg p-2.5 text-xs font-mono outline-none text-foreground focus:border-primary" 
+                                  className="w-full bg-[#121622] border border-white/10 rounded-lg p-2.5 text-xs font-mono outline-none text-white focus:border-[#00e5ff]" 
                                 />
                               </div>
 
-                              {/* Dynamic Input Form (Driven by uploaded CSV columns!) */}
-                              <div className="border border-border-custom/50 rounded-xl p-4 bg-[#121622] max-h-60 overflow-y-auto">
-                                <div className="text-[10px] font-semibold text-text-muted uppercase mb-3">Model Input Parameters (from CSV columns)</div>
+                              <div className="border border-white/10 rounded-xl p-4 bg-[#121622] max-h-60 overflow-y-auto">
+                                <div className="text-[10px] font-semibold text-slate-500 uppercase mb-3">Target Inputs (Y-Label excluded)</div>
                                 <div className="grid grid-cols-1 gap-3">
-                                  {dataset.columns.filter(col => col !== selectedTarget).map(col => (
+                                  {activeDataset.columns.filter(col => col !== selectedTarget).map(col => (
                                     <div key={col} className="flex items-center justify-between text-xs gap-3">
-                                      <label className="font-mono text-text-muted truncate max-w-[140px]">{col}:</label>
+                                      <label className="font-mono text-slate-400 truncate max-w-[140px]">{col}:</label>
                                       <input 
                                         type="text" 
                                         value={apiInputs[col] || "1.0"}
@@ -1428,7 +1866,7 @@ export default function App() {
                                           const val = e.target.value;
                                           setApiInputs((prev: any) => ({ ...prev, [col]: val }));
                                         }}
-                                        className="bg-[#090c12] border border-border-custom rounded px-2.5 py-1 text-foreground text-right w-28 outline-none focus:border-primary"
+                                        className="bg-[#090c12] border border-white/10 rounded px-2.5 py-1 text-white text-right w-28 outline-none focus:border-[#00e5ff]"
                                       />
                                     </div>
                                   ))}
@@ -1438,66 +1876,34 @@ export default function App() {
                           </div>
 
                           <button 
-                            onClick={invokeTestApi}
-                            className="w-full mt-4 bg-primary text-white py-3 rounded-xl font-bold hover:scale-101 transition shadow-lg shadow-primary-glow btn-glow flex items-center justify-center gap-2 cursor-pointer"
+                            onClick={handleApiInvoke}
+                            disabled={testingProgress}
+                            className="w-full mt-4 bg-[#00e5ff] text-black py-3 rounded-xl font-bold hover:scale-101 transition shadow-lg btn-glow flex items-center justify-center gap-2 cursor-pointer font-display"
                           >
-                            Invoke Endpoint REST Call <Play className="w-3.5 h-3.5 fill-white" />
+                            {testingProgress ? <Loader2 className="w-4 h-4 animate-spin" /> : "Invoke Real-Time Endpoint"} <Play className="w-3.5 h-3.5 fill-black" />
                           </button>
                         </div>
 
-                        {/* Console Output & Code Snippets */}
-                        <div className="glass-card rounded-2xl p-6 flex flex-col h-[460px]">
+                        {/* Console logs */}
+                        <div className="glass-card rounded-2xl p-6 flex flex-col h-[460px] border border-white/5">
                           <div className="flex justify-between items-center mb-3">
-                            <h3 className="font-display font-semibold text-lg">Inference API Console Response</h3>
+                            <h3 className="font-display font-semibold text-base text-white">Inference API Console Response</h3>
                             <button 
                               onClick={() => {
                                 navigator.clipboard.writeText(apiLogs);
                                 alert("Copied logs to clipboard.");
                               }}
-                              className="p-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-text-muted hover:text-foreground hover:bg-white/10 transition cursor-pointer"
-                              title="Copy Output"
+                              className="p-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-slate-400 hover:text-white transition cursor-pointer"
                             >
-                              <Copy className="w-4.5 h-4.5" />
+                              <Copy className="w-4 h-4" />
                             </button>
                           </div>
-                          <div className="flex-grow bg-[#090b10] border border-border-custom rounded-xl p-4 font-mono text-[10px] text-accent overflow-y-auto leading-normal select-text">
+                          <div className="flex-grow bg-[#090b10] border border-white/5 rounded-xl p-4 font-mono text-[10px] text-accent overflow-y-auto leading-normal">
                             {apiLogs === "" ? (
-                              <div className="text-text-muted text-center mt-20">Awaiting invocation trigger...</div>
+                              <div className="text-center text-slate-500 mt-20">Awaiting invocation trigger...</div>
                             ) : (
-                              <pre className="whitespace-pre-wrap">{apiLogs}</pre>
+                              <pre className="whitespace-pre-wrap text-white">{apiLogs}</pre>
                             )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Code Snippets Section */}
-                      <div className="glass-card rounded-2xl p-6">
-                        <h3 className="font-display font-semibold text-lg mb-3">Integration Snippets</h3>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div>
-                            <div className="text-xs font-semibold text-text-muted mb-2">Python Invocation</div>
-                            <div className="bg-[#090b10] border border-border-custom rounded-xl p-4 font-mono text-[10px] text-accent select-text">
-                              <pre>{`import requests
-
-url = "https://api.sageflow.io/v1/endpoints/${dataset.name.replace(".csv", "")}-endpoint"
-headers = {
-    "X-API-Key": "sf_live_***",
-    "Content-Type": "application/json"
-}
-payload = ${JSON.stringify(apiInputs, null, 4)}
-
-response = requests.post(url, json=payload, headers=headers)
-print(response.json())`}</pre>
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-xs font-semibold text-text-muted mb-2">cURL CLI Invocation</div>
-                            <div className="bg-[#090b10] border border-border-custom rounded-xl p-4 font-mono text-[10px] text-accent select-text">
-                              <pre>{`curl -X POST https://api.sageflow.io/v1/endpoints/${dataset.name.replace(".csv", "")}-endpoint \\
-  -H "X-API-Key: sf_live_***" \\
-  -H "Content-Type: application/json" \\
-  -d '${JSON.stringify(apiInputs)}'`}</pre>
-                            </div>
                           </div>
                         </div>
                       </div>
@@ -1505,40 +1911,38 @@ print(response.json())`}</pre>
                   )}
 
                   {/* TAB: MONITORING */}
-                  {activeTab === "monitoring" && dataset && (
+                  {activeTab === "monitoring" && activeDataset && (
                     <div className="flex flex-col gap-6">
-                      {/* Top line state indicators */}
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                        <div className="glass-card rounded-2xl p-5 flex items-center justify-between">
+                        <div className="glass-card rounded-2xl p-5 border border-white/5 flex items-center justify-between">
                           <div>
-                            <div className="text-[10px] font-semibold text-text-muted uppercase">Endpoint Status</div>
-                            <div className="text-base font-bold mt-0.5 text-foreground">InService (Healthy)</div>
+                            <div className="text-[10px] font-semibold text-slate-500 uppercase">Endpoint State</div>
+                            <div className="text-base font-bold mt-0.5 text-white">InService</div>
                           </div>
-                          <span className="w-3.5 h-3.5 bg-success rounded-full animate-pulse shadow-[0_0_10px_var(--success)]"></span>
+                          <span className="w-3.5 h-3.5 bg-green-500 rounded-full animate-pulse shadow-[0_0_10px_var(--success)]"></span>
                         </div>
-                        <div className="glass-card rounded-2xl p-5 flex items-center justify-between">
+                        <div className="glass-card rounded-2xl p-5 border border-white/5 flex items-center justify-between">
                           <div>
-                            <div className="text-[10px] font-semibold text-text-muted uppercase">Concept Drift Violation</div>
-                            <div className="text-base font-bold mt-0.5 text-success">0 violations detected</div>
+                            <div className="text-[10px] font-semibold text-slate-500 uppercase">Data Stability Violation</div>
+                            <div className="text-base font-bold mt-0.5 text-green-400">0 violations detected</div>
                           </div>
-                          <span className="w-3.5 h-3.5 bg-success rounded-full shadow-[0_0_10px_var(--success)]"></span>
+                          <CheckCircle2 className="w-5 h-5 text-green-400" />
                         </div>
-                        <div className="glass-card rounded-2xl p-5 flex items-center justify-between">
+                        <div className="glass-card rounded-2xl p-5 border border-white/5 flex items-center justify-between">
                           <div>
-                            <div className="text-[10px] font-semibold text-text-muted uppercase">Active Model</div>
-                            <div className="text-xs font-mono font-bold mt-1 text-primary truncate max-w-[180px]">{dataset.name.replace(".csv", "")}-classifier-v1</div>
+                            <div className="text-[10px] font-semibold text-slate-500 uppercase">Compute Node instance</div>
+                            <div className="text-xs font-mono font-bold mt-1 text-white truncate">ml.t2.medium</div>
                           </div>
-                          <CheckCircle2 className="w-5 h-5 text-success" />
+                          <Globe className="w-5 h-5 text-[#00e5ff]" />
                         </div>
                       </div>
 
-                      {/* Dual Grid graphs */}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        <div className="glass-card rounded-2xl p-6">
-                          <h4 className="font-display font-semibold text-base mb-4">Endpoint Inference Latency (ms)</h4>
+                        <div className="glass-card rounded-2xl p-6 border border-white/5">
+                          <h4 className="font-display font-semibold text-base mb-4 text-white">Endpoint Inference Latency (ms)</h4>
                           <div className="h-64">
                             <ResponsiveContainer width="100%" height="100%">
-                              <AreaChart data={MONITORING_HISTORY}>
+                              <AreaChart data={monitoringData}>
                                 <defs>
                                   <linearGradient id="colorLatency" x1="0" y1="0" x2="0" y2="1">
                                     <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.3}/>
@@ -1555,11 +1959,11 @@ print(response.json())`}</pre>
                           </div>
                         </div>
 
-                        <div className="glass-card rounded-2xl p-6">
-                          <h4 className="font-display font-semibold text-base mb-4">Model Monitor Feature Drift Index</h4>
+                        <div className="glass-card rounded-2xl p-6 border border-white/5">
+                          <h4 className="font-display font-semibold text-base mb-4 text-white">Population Stability Index (Drift)</h4>
                           <div className="h-64">
                             <ResponsiveContainer width="100%" height="100%">
-                              <AreaChart data={MONITORING_HISTORY}>
+                              <AreaChart data={monitoringData}>
                                 <defs>
                                   <linearGradient id="colorDrift" x1="0" y1="0" x2="0" y2="1">
                                     <stop offset="5%" stopColor="var(--primary)" stopOpacity={0.3}/>
@@ -1570,7 +1974,7 @@ print(response.json())`}</pre>
                                 <XAxis dataKey="time" stroke="var(--text-muted)" fontSize={11} />
                                 <YAxis stroke="var(--text-muted)" fontSize={11} />
                                 <Tooltip contentStyle={{ background: '#0d1017', borderColor: 'var(--border)' }} />
-                                <Area type="monotone" dataKey="drift" stroke="var(--primary)" fillOpacity={1} fill="url(#colorDrift)" name="Stability Index" />
+                                <Area type="monotone" dataKey="drift" stroke="var(--primary)" fillOpacity={1} fill="url(#colorDrift)" name="Drift Index" />
                               </AreaChart>
                             </ResponsiveContainer>
                           </div>
@@ -1582,42 +1986,47 @@ print(response.json())`}</pre>
                   {/* TAB: SETTINGS */}
                   {activeTab === "settings" && (
                     <div className="max-w-3xl mx-auto flex flex-col gap-6">
-                      <div className="glass-card rounded-2xl p-6">
-                        <h3 className="font-display font-semibold text-lg mb-4">AWS IAM & Credentials configuration</h3>
-                        <form className="flex flex-col gap-4">
-                          <div className="flex flex-col gap-1">
-                            <label className="text-xs font-semibold text-text-muted">SageMaker Execution Role ARN</label>
-                            <input type="text" value="arn:aws:iam::123456789012:role/SageFlowSageMakerExecutionRole" readOnly className="w-full bg-[#121622] border border-border-custom rounded-lg p-2.5 text-xs font-mono outline-none text-foreground focus:border-primary" />
-                          </div>
-                          <div className="grid grid-cols-2 gap-4">
-                            <div className="flex flex-col gap-1">
-                              <label className="text-xs font-semibold text-text-muted">AWS Access Key ID</label>
-                              <input type="password" value="AKIADUMMYACCESSKEYID" readOnly className="w-full bg-[#121622] border border-border-custom rounded-lg p-2.5 text-xs font-mono outline-none text-foreground focus:border-primary" />
+                      <div className="glass-card rounded-2xl p-6 border border-white/5">
+                        <h3 className="font-display font-semibold text-lg text-white mb-4">Workspace Environment integrations</h3>
+                        <div className="flex flex-col gap-4">
+                          <div className="flex justify-between items-center p-3.5 bg-white/2 border border-white/5 rounded-xl">
+                            <div>
+                              <div className="text-xs font-bold text-white">Connected AWS Integration</div>
+                              <div className="text-[10px] text-slate-500 mt-1">Endpoint config & telemetry linked to backend environments.</div>
                             </div>
-                            <div className="flex flex-col gap-1">
-                              <label className="text-xs font-semibold text-text-muted">AWS Secret Access Key</label>
-                              <input type="password" value="DUMMYSECRETACCESSKEYDATAVALUE" readOnly className="w-full bg-[#121622] border border-border-custom rounded-lg p-2.5 text-xs font-mono outline-none text-foreground focus:border-primary" />
-                            </div>
+                            <span className="text-[10px] bg-green-500/10 text-green-400 border border-green-500/20 px-2 py-0.5 rounded font-bold uppercase">SECURED</span>
                           </div>
-                        </form>
-                      </div>
 
-                      <div className="glass-card rounded-2xl p-6">
-                        <h3 className="font-display font-semibold text-lg mb-4">GitHub Action Secrets Integrations</h3>
-                        <div className="flex justify-between items-center p-3.5 bg-white/2 border border-border-custom rounded-xl mb-3">
-                          <div>
-                            <div className="text-xs font-bold text-foreground">GitHub repo Status</div>
-                            <div className="text-[11px] text-text-muted mt-1">Bound repo: yeshrutha/TradingBot</div>
+                          <div className="flex justify-between items-center p-3.5 bg-white/2 border border-white/5 rounded-xl">
+                            <div>
+                              <div className="text-xs font-bold text-white">Connected GitHub Repository</div>
+                              <div className="text-[10px] text-slate-500 mt-1">Repo bound: yeshrutha/SageFlow.git</div>
+                            </div>
+                            <span className="text-[10px] bg-green-500/10 text-green-400 border border-green-500/20 px-2 py-0.5 rounded font-bold uppercase">CONNECTED</span>
                           </div>
-                          <span className="text-xs text-success font-semibold">CONNECTED</span>
                         </div>
                       </div>
 
-                      <button className="w-full bg-primary text-white py-3 rounded-xl font-bold hover:scale-101 transition shadow-lg shadow-primary-glow btn-glow cursor-pointer">
-                        Save Configuration Changes
-                      </button>
+                      <div className="glass-card rounded-2xl p-6 border border-white/5">
+                        <h3 className="font-display font-semibold text-lg text-white mb-4">Developer Session profile</h3>
+                        <div className="flex flex-col gap-3 text-xs">
+                          <div className="flex justify-between border-b border-white/5 pb-2">
+                            <span className="text-slate-500">Name:</span>
+                            <span className="text-white font-bold">{user?.name || "Demo Admin"}</span>
+                          </div>
+                          <div className="flex justify-between border-b border-white/5 pb-2">
+                            <span className="text-slate-500">Email Address:</span>
+                            <span className="text-white font-bold">{user?.email || "admin@sageflow.io"}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-500">Session Status:</span>
+                            <span className="text-green-400 font-bold">Authenticated</span>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   )}
+
                 </>
               )}
 
@@ -1625,6 +2034,66 @@ print(response.json())`}</pre>
           </main>
         </div>
       )}
+
+      {/* PERSISTENT AI COPILOT CHAT PANEL */}
+      {screen === "dashboard" && (
+        <div className="fixed bottom-6 left-6 z-40">
+          <button 
+            onClick={() => {
+              const panel = document.getElementById("ai-copilot-chat-panel");
+              if (panel) panel.classList.toggle("hidden");
+            }}
+            className="w-12 h-12 rounded-full bg-[#00e5ff] flex items-center justify-center text-black font-extrabold shadow-lg hover:scale-105 transition cursor-pointer"
+            title="SageFlow AI Copilot"
+          >
+            <Terminal className="w-5 h-5 text-black" />
+          </button>
+
+          <div id="ai-copilot-chat-panel" className="hidden absolute bottom-16 left-0 w-80 bg-[#0d121f] border border-white/10 rounded-2xl shadow-2xl p-4 flex flex-col h-96 z-50">
+            <div className="flex justify-between items-center mb-3 border-b border-white/5 pb-2">
+              <h4 className="font-semibold text-xs text-[#00e5ff] flex items-center gap-1.5 font-display">
+                <Sparkle className="w-4 h-4 animate-pulse text-[#00e5ff]" /> SageFlow AI Copilot
+              </h4>
+              <button 
+                onClick={() => {
+                  const panel = document.getElementById("ai-copilot-chat-panel");
+                  if (panel) panel.classList.add("hidden");
+                }}
+                className="text-xs text-slate-500 hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+
+            {/* Messages body */}
+            <div className="flex-grow overflow-y-auto flex flex-col gap-2 p-1 text-[10px]">
+              {chatMessages.map((msg, idx) => (
+                <div key={idx} className={`p-2.5 rounded-lg max-w-[85%] leading-relaxed ${msg.sender === "pilot" ? "bg-white/5 text-slate-300 align-self-start mr-auto" : "bg-[#00e5ff]/10 text-white ml-auto text-right"}`}>
+                  {msg.text}
+                </div>
+              ))}
+              {isTyping && (
+                <div className="text-slate-500 text-[10px] flex items-center gap-1 p-1">
+                  <Loader2 className="w-3 h-3 animate-spin text-[#00e5ff]" /> Copilot is searching context...
+                </div>
+              )}
+            </div>
+
+            {/* Input form */}
+            <form onSubmit={handleSendChat} className="mt-3 flex gap-2 border-t border-white/5 pt-2">
+              <input 
+                type="text" 
+                placeholder="Ask Copilot about deployments..."
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                className="bg-[#080b11] border border-white/10 rounded-lg p-2 text-[10px] text-white flex-grow outline-none focus:border-[#00e5ff]"
+              />
+              <button type="submit" className="bg-[#00e5ff] text-black px-3 rounded-lg text-[10px] font-bold font-display hover:scale-102 transition">Send</button>
+            </form>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }
