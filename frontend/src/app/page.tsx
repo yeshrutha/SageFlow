@@ -525,7 +525,7 @@ export default function App() {
       {screen === "landing" && (
         <div className="relative min-h-screen flex flex-col justify-between py-12 px-6 overflow-hidden">
           {/* Header */}
-          <header className="w-full max-w-6xl mx-auto flex justify-between items-center z-10">
+          <header className="w-full flex justify-between items-center z-10 px-8 py-6">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-gradient-to-r from-primary to-accent flex items-center justify-center text-black font-extrabold text-xl shadow-lg shadow-primary-glow font-display">S</div>
               <span className="font-bold text-2xl tracking-tight bg-gradient-to-r from-white to-neutral-400 bg-clip-text text-transparent font-display">SageFlow</span>
@@ -553,7 +553,7 @@ export default function App() {
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.1 }}
-              className="text-6xl md:text-8xl font-black tracking-tight bg-gradient-to-b from-white via-neutral-100 to-neutral-500 bg-clip-text text-transparent font-display drop-shadow-[0_0_30px_rgba(255,255,255,0.05)]"
+              className="text-6xl md:text-8xl font-black tracking-tight bg-gradient-to-b from-white via-neutral-100 to-neutral-500 bg-clip-text text-transparent font-display drop-shadow-[0_0_30px_rgba(255,255,255,0.05)] py-3 leading-none"
             >
               SageFlow
             </motion.h1>
