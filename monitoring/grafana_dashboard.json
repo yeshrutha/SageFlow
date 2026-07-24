@@ -1,0 +1,165 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "title": "Model Invocation Latency (Average)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "cloudwatch",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "cloudwatch",
+            "uid": "${datasource}"
+          },
+          "expression": "",
+          "id": "A",
+          "metricName": "ModelLatency",
+          "namespace": "AWS/SageMaker",
+          "period": "60",
+          "refId": "A",
+          "region": "default",
+          "statistic": "Average",
+          "dimensions": {
+            "EndpointName": "mlops-churn-endpoint",
+            "VariantName": "AllTraffic"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth"
+          },
+          "unit": "µs"
+        }
+      }
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "id": 2,
+      "title": "Endpoint Invocation Count & 5XX Errors",
+      "type": "timeseries",
+      "datasource": {
+        "type": "cloudwatch",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "cloudwatch",
+            "uid": "${datasource}"
+          },
+          "id": "A",
+          "metricName": "Invocations",
+          "namespace": "AWS/SageMaker",
+          "period": "60",
+          "refId": "A",
+          "region": "default",
+          "statistic": "Sum",
+          "dimensions": {
+            "EndpointName": "mlops-churn-endpoint"
+          }
+        },
+        {
+          "datasource": {
+            "type": "cloudwatch",
+            "uid": "${datasource}"
+          },
+          "id": "B",
+          "metricName": "Invocation5XXErrors",
+          "namespace": "AWS/SageMaker",
+          "period": "60",
+          "refId": "B",
+          "region": "default",
+          "statistic": "Sum",
+          "dimensions": {
+            "EndpointName": "mlops-churn-endpoint"
+          }
+        }
+      ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 8
+      },
+      "id": 3,
+      "title": "Model Monitor Data Quality Violations (Drift Score)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "cloudwatch",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "cloudwatch",
+            "uid": "${datasource}"
+          },
+          "id": "A",
+          "metricName": "BaselineViolations",
+          "namespace": "AWS/SageMaker/ModelMonitor",
+          "period": "3600",
+          "refId": "A",
+          "region": "default",
+          "statistic": "Sum",
+          "dimensions": {
+            "EndpointName": "mlops-churn-endpoint"
+          }
+        }
+      ]
+    }
+  ],
+  "refresh": "5m",
+  "schemaVersion": 36,
+  "style": "dark",
+  "tags": ["mlops", "aws", "sagemaker"],
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "",
+  "title": "SageMaker Endpoint Production Monitor"
+}
